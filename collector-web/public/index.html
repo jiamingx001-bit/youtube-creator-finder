@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube 采集工具</title>
+    <style>
+      :root {
+        --card: #fff;
+        --line: #dbe2ea;
+        --ink: #0f172a;
+        --muted: #475569;
+        --accent: #0ea5e9;
+        --bg: linear-gradient(145deg, #f3f6fb, #eef4ff);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+      .wrap { max-width: 1180px; margin: 28px auto; padding: 0 16px; }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; box-shadow: 0 8px 26px rgba(15,23,42,.06); }
+      h1 { margin: 0 0 6px; font-size: 24px; }
+      h3 { margin: 0 0 10px; }
+      .sub { color: var(--muted); margin-bottom: 14px; line-height: 1.6; }
+      .grid { display: grid; grid-template-columns: repeat(4, minmax(180px, 1fr)); gap: 10px; }
+      .row { display: grid; gap: 6px; }
+      label { font-size: 13px; color: var(--muted); }
+      input, select, button { border: 1px solid var(--line); border-radius: 8px; font-size: 14px; padding: 9px 10px; }
+      .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+      button { cursor: pointer; font-weight: 600; }
+      .primary { background: var(--accent); border-color: #0284c7; color: #fff; }
+      .status { margin-top: 10px; font-size: 13px; color: #0b6a90; white-space: pre-wrap; }
+      .summary { display: grid; grid-template-columns: repeat(4, minmax(160px, 1fr)); gap: 10px; margin-top: 14px; }
+      .pill { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #f8fbff; }
+      .pill b { font-size: 18px; }
+      .tables { margin-top: 16px; display: grid; gap: 16px; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { border: 1px solid var(--line); padding: 7px; text-align: left; vertical-align: top; }
+      th { background: #f8fafc; }
+      .muted { color: var(--muted); }
+      @media (max-width: 980px) { .grid, .summary { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card">
+        <h1>YouTube 视频 / 频道采集工具</h1>
+        <div class="sub">
+          支持关键词、排序、上传日期、播放量范围、目标结果数、最大扫描数和地区筛选。
+          采集结果会导出为单文件 `merged.csv`，并在页面内预览摘要字段。
+        </div>
+
+        <div class="grid">
+          <div class="row">
+            <label>API Key</label>
+            <input id="apiKey" type="password" placeholder="粘贴 YouTube Data API Key" />
+          </div>
+          <div class="row">
+            <label>关键词</label>
+            <input id="query" type="text" value="roblox" />
+          </div>
+          <div class="row">
+            <label>排序</label>
+            <select id="order">
+              <option value="relevance">相关性</option>
+              <option value="date">上传时间</option>
+              <option value="viewCount">播放量</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>上传日期</label>
+            <select id="uploadDate">
+              <option value="all">不限</option>
+              <option value="today">今天</option>
+              <option value="week">本周</option>
+              <option value="month">本月</option>
+              <option value="year" selected>今年</option>
+            </select>
+          </div>
+
+          <div class="row">
+            <label>最小播放量</label>
+            <input id="minViews" type="number" min="0" value="10000" />
+          </div>
+          <div class="row">
+            <label>最大播放量</label>
+            <input id="maxViews" type="number" min="0" value="50000" />
+          </div>
+          <div class="row">
+            <label>目标结果数</label>
+            <input id="targetCount" type="number" min="1" max="300" value="10" />
+          </div>
+          <div class="row">
+            <label>最大扫描数</label>
+            <input id="scanLimit" type="number" min="1" max="1000" value="200" />
+          </div>
+
+          <div class="row">
+            <label>地区（可选，例如 US / CN）</label>
+            <input id="regionCode" type="text" placeholder="US" />
+          </div>
+          <div class="row">
+            <label>抓字幕</label>
+            <select id="includeTranscript">
+              <option value="true" selected>开</option>
+              <option value="false">关</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>抓评论</label>
+            <select id="includeComments">
+              <option value="true" selected>开</option>
+              <option value="false">关</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>评论上限</label>
+            <select id="commentLimit">
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50" selected>50</option>
+            </select>
+          </div>
+
+          <div class="row">
+            <label>生成摘要</label>
+            <select id="generateSummary">
+              <option value="true" selected>开</option>
+              <option value="false">关</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>排除直播回放</label>
+            <select id="excludeLiveReplay">
+              <option value="true" selected>开</option>
+              <option value="false">关</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="primary" id="collectBtn">开始抓取</button>
+          <button id="downloadMergedBtn" disabled>下载 merged.csv</button>
+        </div>
+        <div class="status" id="status">等待操作</div>
+
+        <div class="summary" id="summary" hidden>
+          <div class="pill">关键词<br /><b id="sumQuery">-</b></div>
+          <div class="pill">符合数量 / 目标<br /><b id="sumQualified">0 / 0</b></div>
+          <div class="pill">已扫描候选<br /><b id="sumScanned">0</b></div>
+          <div class="pill">停止原因<br /><b id="sumReason">-</b></div>
+        </div>
+      </div>
+
+      <div class="tables">
+        <div class="card">
+          <h3>视频预览（前 10 条）</h3>
+          <div class="muted" id="videosHint">暂无数据</div>
+          <table id="videosTable" hidden></table>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let mergedCsv = "";
+
+      function setStatus(text) {
+        document.getElementById("status").textContent = text;
+      }
+
+      function asBool(value) {
+        return String(value) === "true";
+      }
+
+      function renderTable(tableId, hintId, rows, columns) {
+        const table = document.getElementById(tableId);
+        const hint = document.getElementById(hintId);
+        if (!rows.length) {
+          table.hidden = true;
+          hint.textContent = "暂无数据";
+          return;
+        }
+        hint.textContent = `展示前 ${Math.min(10, rows.length)} 条`;
+        const head = `<tr>${columns.map((c) => `<th>${c.label}</th>`).join("")}</tr>`;
+        const body = rows
+          .slice(0, 10)
+          .map((r) => `<tr>${columns.map((c) => `<td>${(r[c.key] ?? "").toString().slice(0, 180)}</td>`).join("")}</tr>`)
+          .join("");
+        table.innerHTML = head + body;
+        table.hidden = false;
+      }
+
+      function downloadCsv(filename, content) {
+        const withBom = "\uFEFF" + content;
+        const blob = new Blob([withBom], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      async function collect() {
+        const payload = {
+          apiKey: document.getElementById("apiKey").value.trim(),
+          query: document.getElementById("query").value.trim(),
+          order: document.getElementById("order").value,
+          uploadDate: document.getElementById("uploadDate").value,
+          minViews: Number(document.getElementById("minViews").value || 0),
+          maxViews: Number(document.getElementById("maxViews").value || 0),
+          targetCount: Number(document.getElementById("targetCount").value || 10),
+          scanLimit: Number(document.getElementById("scanLimit").value || 200),
+          regionCode: document.getElementById("regionCode").value.trim(),
+          includeTranscript: asBool(document.getElementById("includeTranscript").value),
+          includeComments: asBool(document.getElementById("includeComments").value),
+          commentLimit: Number(document.getElementById("commentLimit").value || 50),
+          generateSummary: asBool(document.getElementById("generateSummary").value),
+          excludeLiveReplay: asBool(document.getElementById("excludeLiveReplay").value)
+        };
+
+        if (!payload.apiKey) return setStatus("请先输入 API Key");
+        if (!payload.query) return setStatus("请先输入关键词");
+
+        setStatus("抓取中，请稍候...");
+        document.getElementById("collectBtn").disabled = true;
+        document.getElementById("downloadMergedBtn").disabled = true;
+        mergedCsv = "";
+
+        try {
+          const res = await fetch("/api/collect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "请求失败");
+
+          mergedCsv = data.mergedCsv || "";
+          const s = data.summary || {};
+
+          document.getElementById("sumQuery").textContent = s.query || "-";
+          document.getElementById("sumQualified").textContent = `${s.qualifiedCount || 0} / ${s.targetCount || 0}`;
+          document.getElementById("sumScanned").textContent = s.scannedCount || 0;
+          document.getElementById("sumReason").textContent = s.stopReasonText || "-";
+          document.getElementById("summary").hidden = false;
+
+          renderTable("videosTable", "videosHint", data.videos || [], [
+            { key: "title", label: "标题" },
+            { key: "video_summary", label: "视频概括" },
+            { key: "comment_summary", label: "评论区总结" },
+            { key: "published_at", label: "发布时间" },
+            { key: "view_count", label: "播放量" },
+            { key: "channel_title", label: "频道名称" },
+            { key: "video_url", label: "视频链接" }
+          ]);
+
+          document.getElementById("downloadMergedBtn").disabled = !mergedCsv;
+          setStatus(`完成：符合 ${s.qualifiedCount || 0} 条，扫描 ${s.scannedCount || 0} 条候选，${s.stopReasonText || "已完成"}`);
+        } catch (err) {
+          setStatus(`抓取失败：${err.message}`);
+        } finally {
+          document.getElementById("collectBtn").disabled = false;
+        }
+      }
+
+      document.getElementById("collectBtn").addEventListener("click", collect);
+      document.getElementById("downloadMergedBtn").addEventListener("click", () => {
+        if (mergedCsv) downloadCsv("merged.csv", mergedCsv);
+      });
+    </script>
+  </body>
+</html>

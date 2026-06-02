@@ -1,6 +1,28 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { createJob, fetchJob, fetchQuotaSummary, runExport, runStage } from "./lib/api";
-import type { CreateJobInput, CreatorResult, JobDetailResponse, OpportunityTier, QuotaSummary, ResultStatus } from "./types";
+import {
+  createChannelAnalysisJob,
+  createJob,
+  fetchJob,
+  fetchJobs,
+  fetchQuotaSummary,
+  runBatchChannelAnalysis,
+  runChannelAnalysis,
+  runExport,
+  runStage
+} from "./lib/api";
+import type {
+  ChannelAnalysisDetailResponse,
+  ChannelAnalysisMetricGroup,
+  ChannelAnalysisVideoMetric,
+  ChannelAnalysisVideoType,
+  CreateJobInput,
+  CreatorResult,
+  JobDetailResponse,
+  JobRecord,
+  OpportunityTier,
+  QuotaSummary,
+  ResultStatus
+} from "./types";
 
 const defaultForm: CreateJobInput = {
   keyword: "",
@@ -12,7 +34,7 @@ const defaultForm: CreateJobInput = {
   minimum_pre_score: 55
 };
 
-type AppMode = "home" | "workspace";
+type AppMode = "home" | "workspace" | "channelAnalysis";
 type SortDirection = "asc" | "desc";
 type SortKey =
   | "title"
@@ -59,6 +81,102 @@ const metricHelpText = {
     formula:
       "30*sub_fit_score + 30*view_sub_score + 20*engagement_score + 10*comment_score + 10*relative_velocity_score",
     meaning: "基于固定规则计算的预评分，用来优先发现相对表现更强的创作者。"
+  },
+  creator_analysis_score: {
+    label: "Creator Score",
+    formula:
+      "0.65*长视频强度 + 0.20*整体稳定性 + 0.10*Shorts增长信号 + 0.05*粉丝体量适配",
+    meaning: "合作判断更偏向长视频表现，避免 Shorts 爆量把频道合作价值高估。"
+  },
+  long_video_strength_score: {
+    label: "长视频强度",
+    formula: "100*(0.50*长视频平均表现norm + 0.30*长视频最高表现norm + 0.20*长视频爆款占比)",
+    meaning: "衡量长视频是否能稳定跑赢频道体量，是合作评估的核心指标。"
+  },
+  shorts_growth_signal_score: {
+    label: "Shorts 增长信号",
+    formula: "100*(0.50*Shorts平均表现norm + 0.30*Shorts最高表现norm + 0.20*Shorts爆款占比)",
+    meaning: "衡量 Shorts 带来的曝光和增长潜力，只作为辅助信号，不主导合作评分。"
+  },
+  shorts_dependency_score: {
+    label: "Shorts 依赖度",
+    formula: "short_total_views / max(total_recent_views, 1)",
+    meaning: "近期播放有多少来自 Shorts。数值越高，越需要谨慎解读总播放。"
+  },
+  collaboration_fit: {
+    label: "合作判断",
+    formula: "按长视频强度、Shorts增长信号和Shorts依赖度综合分类",
+    meaning: "判断更适合长视频合作、Shorts曝光型合作、混合型合作，还是需要谨慎。"
+  },
+  creator_tier: {
+    label: "博主层级",
+    formula: "S >= 85，A >= 70，B >= 55，C >= 40，D < 40",
+    meaning: "按 Creator Score 分层，用于快速判断该博主近期是否值得优先跟进。"
+  },
+  recent_video_count: {
+    label: "近 30 天视频数",
+    formula: "统计 published_at 落在 lookback_days 内的视频数量",
+    meaning: "反映频道近期活跃度。视频太少时，评分可信度会下降。"
+  },
+  total_recent_views: {
+    label: "近 30 天播放",
+    formula: "sum(最近 N 天所有视频 views)",
+    meaning: "衡量频道近期总曝光，但不会单独决定评分，避免大号天然占优。"
+  },
+  long_video_count: {
+    label: "长视频数",
+    formula: "count(duration_seconds > 60)",
+    meaning: "统计近 N 天内长视频数量，用于判断长视频样本是否足够。"
+  },
+  short_video_count: {
+    label: "Shorts 数",
+    formula: "count(duration_seconds <= 60)",
+    meaning: "统计近 N 天内 Shorts 数量，用于识别频道是否主要依赖短视频。"
+  },
+  long_total_views: {
+    label: "长视频播放",
+    formula: "sum(长视频 views)",
+    meaning: "更贴近常规品牌合作可预期曝光，不被 Shorts 爆量直接抬高。"
+  },
+  short_total_views: {
+    label: "Shorts 播放",
+    formula: "sum(Shorts views)",
+    meaning: "反映短视频曝光能力，适合单独作为增长信号观察。"
+  },
+  avg_views: {
+    label: "平均播放",
+    formula: "total_recent_views / recent_video_count",
+    meaning: "观察近期视频的平均播放水平，需结合粉丝量和播粉比判断。"
+  },
+  median_views: {
+    label: "中位播放",
+    formula: "最近 N 天视频 views 排序后的中位数",
+    meaning: "比平均播放更抗极端爆款影响，更适合判断频道稳定基本盘。"
+  },
+  avg_engagement_rate: {
+    label: "平均互动率",
+    formula: "avg((likes + comments * 2) / max(views, 1))",
+    meaning: "衡量近期视频的平均观众参与强度，评论权重更高。"
+  },
+  avg_view_sub_ratio: {
+    label: "平均播粉比",
+    formula: "avg(views / max(subscribers, 1))",
+    meaning: "衡量视频是否跑赢频道体量，是发现潜力博主的核心指标之一。"
+  },
+  overperforming_video_count: {
+    label: "爆款视频数",
+    formula: "count(view_sub_ratio >= 0.4 或 video_performance_score >= 70)",
+    meaning: "统计近期明显跑赢粉丝体量或综合表现强的视频数量。"
+  },
+  posting_frequency_per_week: {
+    label: "周发布频率",
+    formula: "recent_video_count / lookback_days * 7",
+    meaning: "估算频道近期每周更新频率，用来判断内容供给是否稳定。"
+  },
+  video_performance_score: {
+    label: "视频表现分",
+    formula: "35*播粉比分 + 25*互动率分 + 15*评论率分 + 25*相对传播速度分",
+    meaning: "单条视频的相对表现评分，重点看是否超过频道自身粉丝体量。"
   }
 } as const;
 
@@ -83,19 +201,71 @@ const statusLabelMap: Record<ResultStatus, string> = {
   failed: "失败"
 };
 
-function MetricHelp(props: { metric: keyof typeof metricHelpText; placement?: "default" | "top" }) {
+interface FixedMetricTooltipState {
+  metric: keyof typeof metricHelpText;
+  x: number;
+  y: number;
+}
+
+function MetricHelp(props: {
+  metric: keyof typeof metricHelpText;
+  placement?: "default" | "top" | "bottomRight" | "fixedRight";
+  onFixedHover?: (tooltip: FixedMetricTooltipState | null) => void;
+}) {
   const info = metricHelpText[props.metric];
   const text = `${info.label}\n公式：${info.formula}\n意义：${info.meaning}`;
+  const placementClass =
+    props.placement === "top"
+      ? "metric-help--top"
+      : props.placement === "bottomRight"
+        ? "metric-help--bottom-right"
+        : props.placement === "fixedRight"
+          ? "metric-help--fixed-right"
+          : "";
 
   return (
     <span
-      className={`metric-help ${props.placement === "top" ? "metric-help--top" : ""}`}
+      className={`metric-help ${placementClass}`}
       aria-label={text}
       data-tooltip={text}
       tabIndex={0}
+      onMouseEnter={(event) => {
+        if (props.placement !== "fixedRight") return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        props.onFixedHover?.({
+          metric: props.metric,
+          x: rect.right + 8,
+          y: Math.max(12, rect.top - 18)
+        });
+      }}
+      onMouseLeave={() => props.placement === "fixedRight" && props.onFixedHover?.(null)}
+      onFocus={(event) => {
+        if (props.placement !== "fixedRight") return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        props.onFixedHover?.({
+          metric: props.metric,
+          x: rect.right + 8,
+          y: Math.max(12, rect.top - 18)
+        });
+      }}
+      onBlur={() => props.placement === "fixedRight" && props.onFixedHover?.(null)}
     >
       ?
     </span>
+  );
+}
+
+function FixedMetricTooltip(props: { tooltip: FixedMetricTooltipState | null }) {
+  if (!props.tooltip) return null;
+  const info = metricHelpText[props.tooltip.metric];
+  const tooltipWidth = 360;
+  const left = Math.min(props.tooltip.x, Math.max(12, window.innerWidth - tooltipWidth - 16));
+  return (
+    <div className="fixed-metric-tooltip" style={{ left, top: props.tooltip.y }}>
+      <strong>{info.label}</strong>
+      <span>公式：{info.formula}</span>
+      <span>意义：{info.meaning}</span>
+    </div>
   );
 }
 
@@ -143,6 +313,56 @@ function formatPercent(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
+function formatDuration(seconds: number | null | undefined): string {
+  if (!seconds) return "-";
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function parseAnalysisVideos(raw: string | null | undefined): ChannelAnalysisVideoMetric[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed as ChannelAnalysisVideoMetric[] : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseAnalysisMetricGroup(raw: string | null | undefined): ChannelAnalysisMetricGroup | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed as ChannelAnalysisMetricGroup : null;
+  } catch {
+    return null;
+  }
+}
+
+const analysisTabLabels: Record<"overall" | ChannelAnalysisVideoType, string> = {
+  overall: "总览",
+  long: "长视频",
+  short: "Shorts"
+};
+
+const videoTypeLabels: Record<ChannelAnalysisVideoType, string> = {
+  long: "长视频",
+  short: "Shorts"
+};
+
+const collaborationFitLabels = {
+  long_video_priority: "长视频合作优先",
+  shorts_exposure: "Shorts 曝光型合作",
+  mixed: "混合型高潜力",
+  caution: "谨慎合作"
+} as const;
+
 function compareValues(
   left: string | number | null | undefined,
   right: string | number | null | undefined,
@@ -188,12 +408,21 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>("home");
   const [form, setForm] = useState<CreateJobInput>(defaultForm);
   const [jobData, setJobData] = useState<JobDetailResponse | null>(null);
+  const [jobHistory, setJobHistory] = useState<JobRecord[]>([]);
   const [selectedResult, setSelectedResult] = useState<CreatorResult | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [quotaSummary, setQuotaSummary] = useState<QuotaSummary | null>(null);
   const [showSearchOverlay, setShowSearchOverlay] = useState(false);
+  const [channelInput, setChannelInput] = useState("");
+  const [channelLookbackDays, setChannelLookbackDays] = useState(30);
+  const [channelMaxVideos, setChannelMaxVideos] = useState(100);
+  const [channelAnalysis, setChannelAnalysis] = useState<ChannelAnalysisDetailResponse | null>(null);
+  const [analysisVideoType, setAnalysisVideoType] = useState<"overall" | ChannelAnalysisVideoType>("long");
+  const [fixedMetricTooltip, setFixedMetricTooltip] = useState<FixedMetricTooltipState | null>(null);
+  const [batchAnalysisResults, setBatchAnalysisResults] = useState<ChannelAnalysisDetailResponse[]>([]);
+  const [batchAnalysisProgress, setBatchAnalysisProgress] = useState<{ done: number; total: number } | null>(null);
 
   const [filterSubscriberMin, setFilterSubscriberMin] = useState<number>(3000);
   const [filterSubscriberMax, setFilterSubscriberMax] = useState<number>(50000);
@@ -212,8 +441,18 @@ export default function App() {
     }
   }
 
+  async function refreshJobHistory(): Promise<void> {
+    try {
+      const jobs = await fetchJobs();
+      setJobHistory(jobs);
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
     void refreshQuotaSummary();
+    void refreshJobHistory();
   }, []);
 
   useEffect(() => {
@@ -236,8 +475,7 @@ export default function App() {
     return sortResults(
       results.filter((result) => {
         return (
-          result.subscribers >= filterSubscriberMin &&
-          result.subscribers <= filterSubscriberMax &&
+          (result.subscribers === 0 || (result.subscribers >= filterSubscriberMin && result.subscribers <= filterSubscriberMax)) &&
           (result.pre_score ?? 0) >= filterPreScoreMin &&
           (filterTier === "all" || result.opportunity_tier === filterTier) &&
           (filterStatus === "all" || result.status === filterStatus)
@@ -282,6 +520,18 @@ export default function App() {
     return detail;
   }
 
+  async function switchToJob(jobId: string) {
+    try {
+      const detail = await fetchJob(jobId);
+      setJobData(detail);
+      setMode("workspace");
+      setMessage(null);
+      setError(null);
+    } catch {
+      setError("无法加载该任务，请重试。");
+    }
+  }
+
   async function runDefaultPipeline(keywordOverride?: string) {
     const keyword = (keywordOverride ?? form.keyword).trim();
     if (!keyword) {
@@ -302,6 +552,7 @@ export default function App() {
       await runStage(job.id, "run-pre-score");
       await refreshJob(job.id);
       await refreshQuotaSummary();
+      await refreshJobHistory();
       setMode("workspace");
       setShowSearchOverlay(false);
       setMessage(`已完成“${keyword}”的候选搜索、指标补全和预评分。`);
@@ -347,8 +598,360 @@ export default function App() {
     }
   }
 
+  async function handleBatchChannelAnalysis() {
+    if (!jobData) return;
+    const shortlisted = jobData.results.filter((r) => r.status === "shortlisted");
+    const uniqueChannelIds = [...new Set(shortlisted.map((r) => r.channel_id).filter((id): id is string => Boolean(id)))];
+    if (!uniqueChannelIds.length) {
+      setError("没有已入围的频道，请先生成入围列表。");
+      return;
+    }
+    setLoading("batch-analysis");
+    setError(null);
+    setMessage(null);
+    setBatchAnalysisResults([]);
+    setBatchAnalysisProgress({ done: 0, total: uniqueChannelIds.length });
+    try {
+      await runBatchChannelAnalysis(uniqueChannelIds, form.lookback_days, (done, total, result) => {
+        setBatchAnalysisProgress({ done, total });
+        setBatchAnalysisResults((prev) => [...prev, result]);
+      });
+      await refreshQuotaSummary();
+      setMessage(`批量分析完成，共分析 ${uniqueChannelIds.length} 个频道。`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "批量分析失败，请稍后重试。");
+    } finally {
+      setLoading(null);
+      setBatchAnalysisProgress(null);
+    }
+  }
+
+  async function handleRunChannelAnalysis() {
+    const channelUrl = channelInput.trim();
+    if (!channelUrl) {
+      setError("请输入频道链接、@handle 或 channel ID。");
+      return;
+    }
+
+    setLoading("channel-analysis");
+    setError(null);
+    setMessage(null);
+
+    try {
+      const job = await createChannelAnalysisJob({
+        channel_url: channelUrl,
+        lookback_days: channelLookbackDays,
+        max_videos: channelMaxVideos
+      });
+      const detail = await runChannelAnalysis(job.id);
+      setChannelAnalysis(detail);
+      setAnalysisVideoType("long");
+      await refreshQuotaSummary();
+      setMode("channelAnalysis");
+      setMessage(`已完成“${detail.result?.channel_title ?? channelUrl}”的博主分析。`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "博主分析失败，请稍后重试。");
+    } finally {
+      setLoading(null);
+    }
+  }
+
   const currentStage = jobData ? stageLabelMap[jobData.job.stage] ?? jobData.job.stage : "未开始";
   const currentKeyword = jobData?.job.keyword ?? "未运行任务";
+  const channelVideos = parseAnalysisVideos(channelAnalysis?.result?.videos_json);
+  const analysisResult = channelAnalysis?.result ?? null;
+  const overallMetrics = parseAnalysisMetricGroup(analysisResult?.overall_metrics_json);
+  const longVideoMetrics = parseAnalysisMetricGroup(analysisResult?.long_video_metrics_json);
+  const shortVideoMetrics = parseAnalysisMetricGroup(analysisResult?.short_video_metrics_json);
+  const activeMetricGroup =
+    analysisVideoType === "long" ? longVideoMetrics : analysisVideoType === "short" ? shortVideoMetrics : overallMetrics;
+  const filteredChannelVideos =
+    analysisVideoType === "overall"
+      ? channelVideos
+      : channelVideos.filter((video) => video.video_type === analysisVideoType);
+
+  if (mode === "channelAnalysis") {
+    const result = analysisResult;
+    return (
+      <div className="dashboard-shell">
+        <FixedMetricTooltip tooltip={fixedMetricTooltip} />
+        <aside className="dashboard-sidebar">
+          <div className="sidebar-brand">
+            <div className="sidebar-brand__logo">✦</div>
+            <div>
+              <div className="sidebar-brand__title">Discovery Engine</div>
+              <div className="sidebar-brand__meta">Creator Analysis</div>
+            </div>
+          </div>
+
+          <button type="button" className="sidebar-primary-button" onClick={() => setMode("workspace")}>
+            返回发现中心
+          </button>
+
+          <nav className="sidebar-nav">
+            <button type="button" className="sidebar-link" onClick={() => setMode("workspace")}>发现中心</button>
+            <button type="button" className="sidebar-link sidebar-link--active">博主分析</button>
+          </nav>
+
+          <div className="quota-panel">
+            <div className="quota-panel__label">API 额度</div>
+            <div className="quota-panel__value">{quotaSummary ? `${quotaSummary.used_units} / ${quotaSummary.daily_limit}` : "-- / --"}</div>
+            <div className="quota-panel__progress">
+              <div className="quota-panel__progress-bar" style={{ width: `${quotaSummary?.percent_used ?? 0}%` }} />
+            </div>
+            <div className="quota-panel__meta">
+              <span>剩余 {quotaSummary ? quotaSummary.remaining_units : "--"}</span>
+              <span>{quotaSummary ? `${quotaSummary.percent_used.toFixed(1)}%` : "--"}</span>
+            </div>
+          </div>
+        </aside>
+
+        <div className="dashboard-main">
+          <header className="top-bar">
+            <button type="button" className="dashboard-action dashboard-action--primary top-bar__home-button" onClick={() => setMode("home")}>
+              首页
+            </button>
+            <div className="top-bar__actions">
+              <button type="button" className="dashboard-action" onClick={() => setMode("workspace")}>关键词挖掘</button>
+            </div>
+          </header>
+
+          <main className="dashboard-content">
+            <section className="hero-layout">
+              <div className="hero-copy-card">
+                <div className="eyebrow-badge">
+                  <span className="eyebrow-dot" />
+                  Creator Analysis
+                </div>
+                <h1>博主分析模块.</h1>
+                <p>输入频道链接或 @handle，自动抓取过去 {channelLookbackDays} 天视频数据，计算频道近期表现评分。</p>
+              </div>
+
+              <div className="hero-search-panel">
+                <div className="hero-search-panel__glow" />
+                <div className="hero-search-panel__content">
+                  <div className="hero-search-row">
+                    <input
+                      value={channelInput}
+                      onChange={(event) => setChannelInput(event.target.value)}
+                      placeholder="输入频道链接、@handle 或 channel ID..."
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void handleRunChannelAnalysis();
+                        }
+                      }}
+                    />
+                    <button type="button" onClick={() => void handleRunChannelAnalysis()} disabled={loading === "channel-analysis"}>
+                      {loading === "channel-analysis" ? "分析中..." : "开始分析"}
+                    </button>
+                  </div>
+                  <div className="hero-config-grid">
+                    <label>
+                      <span>回看天数</span>
+                      <input type="number" value={channelLookbackDays} onChange={(event) => setChannelLookbackDays(Number(event.target.value) || 30)} />
+                    </label>
+                    <label>
+                      <span>最大视频数</span>
+                      <input type="number" value={channelMaxVideos} onChange={(event) => setChannelMaxVideos(Number(event.target.value) || 100)} />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {message ? <div className="success-banner">{message}</div> : null}
+            {error ? <div className="error-banner">{error}</div> : null}
+
+            <section className="stat-grid">
+              <div className="stat-panel">
+                <div className="stat-label">频道</div>
+                <div className="stat-value stat-value--truncate">{result?.channel_title ?? "未分析"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">创作者评分<MetricHelp metric="creator_analysis_score" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{result?.creator_analysis_score?.toFixed(1) ?? "-"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">长视频强度<MetricHelp metric="long_video_strength_score" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{result?.long_video_strength_score?.toFixed(1) ?? "-"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">Shorts 增长<MetricHelp metric="shorts_growth_signal_score" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{result?.shorts_growth_signal_score?.toFixed(1) ?? "-"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">Shorts 依赖度<MetricHelp metric="shorts_dependency_score" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{formatPercent(result?.shorts_dependency_score)}</div>
+              </div>
+            </section>
+
+            <section className="stat-grid stat-grid--analysis">
+              <div className="stat-panel">
+                <div className="stat-label">长视频数<MetricHelp metric="long_video_count" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{result?.long_video_count ?? 0}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">Shorts 数<MetricHelp metric="short_video_count" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{result?.short_video_count ?? 0}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">长视频播放<MetricHelp metric="long_total_views" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{formatCompactNumber(result?.long_total_views)}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">Shorts 播放<MetricHelp metric="short_total_views" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value">{formatCompactNumber(result?.short_total_views)}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">合作判断<MetricHelp metric="collaboration_fit" placement="fixedRight" onFixedHover={setFixedMetricTooltip} /></div>
+                <div className="stat-value stat-value--small">{result?.collaboration_fit ? collaborationFitLabels[result.collaboration_fit] : "-"}</div>
+              </div>
+            </section>
+
+            <section className="workspace-grid">
+              <section className="workspace-panel workspace-panel--table">
+                <div className="workspace-panel__header">
+                  <div>
+                    <h2>近 30 天视频表现：{analysisTabLabels[analysisVideoType]}</h2>
+                    <p>默认聚焦长视频，Shorts 单独作为曝光和增长信号，避免高估合作价值。</p>
+                  </div>
+                  <div className="analysis-tabs">
+                    {(["long", "short", "overall"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        className={analysisVideoType === tab ? "analysis-tab analysis-tab--active" : "analysis-tab"}
+                        onClick={() => setAnalysisVideoType(tab)}
+                      >
+                        {analysisTabLabels[tab]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="analysis-summary-strip">
+                  <span>视频 {activeMetricGroup?.video_count ?? 0}</span>
+                  <span>播放 {formatCompactNumber(activeMetricGroup?.total_views)}</span>
+                  <span>平均播放 {formatCompactNumber(activeMetricGroup?.avg_views)}</span>
+                  <span>平均播粉比 {formatPercent(activeMetricGroup?.avg_view_sub_ratio)}</span>
+                  <span>平均表现分 {activeMetricGroup?.avg_video_performance_score?.toFixed(1) ?? "-"}</span>
+                </div>
+                <div className="results-table-wrap">
+                  <table className="results-table">
+                    <thead>
+                      <tr>
+                        <th>标题</th>
+                        <th className="centered">类型</th>
+                        <th className="numeric">时长</th>
+                        <th className="numeric">播放量</th>
+                        <th className="numeric">点赞</th>
+                        <th className="numeric">评论</th>
+                        <th className="numeric">互动率<MetricHelp metric="engagement_rate" placement="bottomRight" /></th>
+                        <th className="numeric">播粉比<MetricHelp metric="view_sub_ratio" placement="bottomRight" /></th>
+                        <th className="numeric">相对速度<MetricHelp metric="relative_velocity" placement="bottomRight" /></th>
+                        <th className="centered">表现分<MetricHelp metric="video_performance_score" placement="bottomRight" /></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredChannelVideos.map((video) => (
+                        <tr key={video.video_id}>
+                          <td>
+                            <a href={video.video_url} target="_blank" rel="noreferrer" className="channel-cell__title">{video.title}</a>
+                            <div className="channel-cell__meta">{video.published_at}</div>
+                          </td>
+                          <td className="centered"><span className={`video-type-pill video-type-pill--${video.video_type}`}>{videoTypeLabels[video.video_type]}</span></td>
+                          <td className="numeric">{formatDuration(video.duration_seconds)}</td>
+                          <td className="numeric">{formatCompactNumber(video.views)}</td>
+                          <td className="numeric">{formatCompactNumber(video.likes)}</td>
+                          <td className="numeric">{formatCompactNumber(video.comments)}</td>
+                          <td className="numeric metric-positive">{formatPercent(video.engagement_rate)}</td>
+                          <td className="numeric metric-positive">{formatPercent(video.view_sub_ratio)}</td>
+                          <td className="numeric">{video.relative_velocity.toFixed(3)}</td>
+                          <td className="centered"><span className="score-pill">{video.video_performance_score.toFixed(0)}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <aside className="workspace-panel workspace-panel--detail">
+                {result ? (
+                  <>
+                    <div className="detail-cover">
+                      <div className="detail-cover__overlay" />
+                      <div className="detail-cover__content">
+                        <ChannelAvatar url={result.avatar_url} label={result.channel_title} size="detail" />
+                        <div>
+                          <h3>{result.channel_title}</h3>
+                          <a href={result.channel_url} target="_blank" rel="noreferrer">{result.channel_url.replace("https://www.", "")}</a>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="detail-body">
+                      <section className="detail-section">
+                        <h4>频道概览</h4>
+                        <div className="metric-grid">
+                          <div className="metric-card"><span>粉丝数</span><strong>{formatCompactNumber(result.subscribers)}</strong></div>
+                          <div className="metric-card"><span>国家</span><strong>{result.country || "无"}</strong></div>
+                          <div className="metric-card"><span>总播放</span><strong>{formatCompactNumber(result.total_channel_views)}</strong></div>
+                          <div className="metric-card"><span>总视频</span><strong>{formatCompactNumber(result.channel_video_count)}</strong></div>
+                        </div>
+                      </section>
+                      <section className="detail-section">
+                        <h4>合作判断</h4>
+                        <div className="analysis-fit-card">
+                          <strong>{result.collaboration_fit ? collaborationFitLabels[result.collaboration_fit] : "-"}</strong>
+                          <span>
+                            长视频强度 {result.long_video_strength_score?.toFixed(1) ?? "-"}，
+                            Shorts 依赖度 {formatPercent(result.shorts_dependency_score)}。
+                          </span>
+                        </div>
+                      </section>
+                      <section className="detail-section">
+                        <h4>长视频表现</h4>
+                        <div className="detail-list">
+                          <div className="detail-list__item"><span>长视频数<MetricHelp metric="long_video_count" /></span><strong>{result.long_video_count ?? 0}</strong></div>
+                          <div className="detail-list__item"><span>长视频播放<MetricHelp metric="long_total_views" /></span><strong>{formatCompactNumber(result.long_total_views)}</strong></div>
+                          <div className="detail-list__item"><span>平均播放<MetricHelp metric="avg_views" /></span><strong>{formatCompactNumber(longVideoMetrics?.avg_views)}</strong></div>
+                          <div className="detail-list__item"><span>平均播粉比<MetricHelp metric="avg_view_sub_ratio" /></span><strong className="metric-positive">{formatPercent(longVideoMetrics?.avg_view_sub_ratio)}</strong></div>
+                        </div>
+                      </section>
+                      <section className="detail-section">
+                        <h4>Shorts 表现</h4>
+                        <div className="detail-list">
+                          <div className="detail-list__item"><span>Shorts 数<MetricHelp metric="short_video_count" /></span><strong>{result.short_video_count ?? 0}</strong></div>
+                          <div className="detail-list__item"><span>Shorts 播放<MetricHelp metric="short_total_views" /></span><strong>{formatCompactNumber(result.short_total_views)}</strong></div>
+                          <div className="detail-list__item"><span>平均播放<MetricHelp metric="avg_views" /></span><strong>{formatCompactNumber(shortVideoMetrics?.avg_views)}</strong></div>
+                          <div className="detail-list__item"><span>平均播粉比<MetricHelp metric="avg_view_sub_ratio" /></span><strong className="metric-positive">{formatPercent(shortVideoMetrics?.avg_view_sub_ratio)}</strong></div>
+                        </div>
+                      </section>
+                      <section className="detail-section">
+                        <h4>整体聚合</h4>
+                        <div className="detail-list">
+                          <div className="detail-list__item"><span>平均播放<MetricHelp metric="avg_views" /></span><strong>{formatCompactNumber(result.avg_views)}</strong></div>
+                          <div className="detail-list__item"><span>中位播放<MetricHelp metric="median_views" /></span><strong>{formatCompactNumber(result.median_views)}</strong></div>
+                          <div className="detail-list__item"><span>平均互动率<MetricHelp metric="avg_engagement_rate" /></span><strong className="metric-positive">{formatPercent(result.avg_engagement_rate)}</strong></div>
+                          <div className="detail-list__item"><span>平均播粉比<MetricHelp metric="avg_view_sub_ratio" /></span><strong className="metric-positive">{formatPercent(result.avg_view_sub_ratio)}</strong></div>
+                          <div className="detail-list__item"><span>爆款视频数<MetricHelp metric="overperforming_video_count" /></span><strong>{result.overperforming_video_count ?? 0}</strong></div>
+                          <div className="detail-list__item"><span>周发布频率<MetricHelp metric="posting_frequency_per_week" /></span><strong>{result.posting_frequency_per_week?.toFixed(1) ?? "-"}</strong></div>
+                        </div>
+                      </section>
+                    </div>
+                  </>
+                ) : (
+                  <div className="detail-empty">
+                    <h3>等待分析</h3>
+                    <p>输入频道链接后，系统会抓取该频道近 30 天视频并生成报告。</p>
+                  </div>
+                )}
+              </aside>
+            </section>
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   if (mode === "home") {
     return (
@@ -378,6 +981,11 @@ export default function App() {
               />
               <button type="button" onClick={() => void runDefaultPipeline()} disabled={loading === "search"}>
                 {loading === "search" ? "搜索中..." : "开始搜索"}
+              </button>
+            </div>
+            <div className="landing-return">
+              <button type="button" className="landing-return__button" onClick={() => setMode("channelAnalysis")}>
+                分析单个博主频道
               </button>
             </div>
             {jobData ? (
@@ -436,7 +1044,28 @@ export default function App() {
 
         <nav className="sidebar-nav">
           <button type="button" className="sidebar-link sidebar-link--active">发现中心</button>
+          <button type="button" className="sidebar-link" onClick={() => setMode("channelAnalysis")}>博主分析</button>
         </nav>
+
+        {jobHistory.length > 0 && (
+          <div className="sidebar-history">
+            <div className="sidebar-history__label">历史任务</div>
+            <div className="sidebar-history__list">
+              {jobHistory.map((j) => (
+                <button
+                  key={j.id}
+                  type="button"
+                  className={`sidebar-history__item${jobData?.job.id === j.id ? " sidebar-history__item--active" : ""}`}
+                  onClick={() => void switchToJob(j.id)}
+                  title={`${j.keyword} · ${j.stage}`}
+                >
+                  <span className="sidebar-history__keyword">{j.keyword || "（无关键词）"}</span>
+                  <span className="sidebar-history__meta">{stageLabelMap[j.stage] ?? j.stage}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="quota-panel">
           <div className="quota-panel__label">API 额度</div>
@@ -462,6 +1091,9 @@ export default function App() {
           <div className="top-bar__actions">
             <button type="button" className="dashboard-action" onClick={() => void handleStage("run-shortlist")} disabled={!jobData || loading === "run-shortlist"}>
               {loading === "run-shortlist" ? "生成中..." : "生成入围"}
+            </button>
+            <button type="button" className="dashboard-action" onClick={() => void handleBatchChannelAnalysis()} disabled={!jobData || loading === "batch-analysis"}>
+              {loading === "batch-analysis" ? `分析中 ${batchAnalysisProgress ? `${batchAnalysisProgress.done}/${batchAnalysisProgress.total}` : "..."}` : "批量频道分析"}
             </button>
             <button type="button" className="dashboard-action dashboard-action--primary" onClick={() => void handleExport()} disabled={!jobData || loading === "export"}>
               {loading === "export" ? "导出中..." : "导出 XLSX"}
@@ -555,6 +1187,46 @@ export default function App() {
           {message ? <div className="success-banner">{message}</div> : null}
           {error ? <div className="error-banner">{error}</div> : null}
 
+          {batchAnalysisResults.length > 0 && (
+            <section className="batch-analysis-panel">
+              <h2>批量频道分析结果</h2>
+              <div className="results-table-wrap">
+                <table className="results-table">
+                  <thead>
+                    <tr>
+                      <th>频道</th>
+                      <th className="centered">层级</th>
+                      <th className="numeric">创作者评分</th>
+                      <th className="numeric">长视频强度</th>
+                      <th className="numeric">粉丝数</th>
+                      <th>合作判断</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchAnalysisResults.map((item) => {
+                      const r = item.result;
+                      if (!r) return null;
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <a href={r.channel_url} target="_blank" rel="noreferrer">{r.channel_title}</a>
+                          </td>
+                          <td className="centered">
+                            <span className="score-pill">{r.creator_tier ?? "-"}</span>
+                          </td>
+                          <td className="numeric">{r.creator_analysis_score?.toFixed(1) ?? "-"}</td>
+                          <td className="numeric">{r.long_video_strength_score?.toFixed(1) ?? "-"}</td>
+                          <td className="numeric">{formatCompactNumber(r.subscribers)}</td>
+                          <td>{r.collaboration_fit ? collaborationFitLabels[r.collaboration_fit] : "-"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           <section className="workspace-grid">
             <section className="workspace-panel workspace-panel--table">
               <div className="workspace-panel__header">
@@ -629,7 +1301,6 @@ export default function App() {
                             />
                             <div className="channel-cell__content">
                               <div className="channel-cell__title">{result.title ?? "-"}</div>
-                              <div className="channel-cell__meta">{result.channel_title ?? "-"}</div>
                             </div>
                           </div>
                         </td>

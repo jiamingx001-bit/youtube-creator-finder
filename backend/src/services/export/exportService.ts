@@ -17,6 +17,7 @@ export const exportColumns: ExportColumn[] = [
   { key: "title", label: "title" },
   { key: "channel_title", label: "channel_title" },
   { key: "channel_id", label: "channel_id" },
+  { key: "channel_country", label: "channel_country" },
   { key: "published_at", label: "published_at" },
   { key: "days_since_publish", label: "days_since_publish" },
   { key: "views", label: "views" },

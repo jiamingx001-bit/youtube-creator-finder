@@ -1,0 +1,92 @@
+.ytfmvp-root {
+  position: fixed;
+  top: 84px;
+  right: 16px;
+  width: 320px;
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+  z-index: 999999;
+  background: #0f172a;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  font-family: Segoe UI, Arial, sans-serif;
+  padding: 12px;
+}
+
+.ytfmvp-root h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.ytfmvp-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.ytfmvp-row {
+  display: grid;
+  gap: 4px;
+}
+
+.ytfmvp-row label {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.ytfmvp-row input,
+.ytfmvp-row select {
+  background: #111827;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+}
+
+.ytfmvp-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ytfmvp-buttons button {
+  flex: 1;
+  border: none;
+  border-radius: 8px;
+  padding: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ytfmvp-apply {
+  background: #22c55e;
+  color: #052e16;
+}
+
+.ytfmvp-reset {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.ytfmvp-status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #93c5fd;
+}
+
+.ytfmvp-badge {
+  margin-top: 4px;
+  display: inline-block;
+  background: #1d4ed8;
+  color: #dbeafe;
+  border-radius: 999px;
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.ytfmvp-hidden {
+  display: none !important;
+}

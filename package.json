@@ -1,0 +1,28 @@
+{
+  "name": "yt-filter-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "YouTube video filtering MVP inspired by vidIQ-style workflow",
+  "scripts": {
+    "install:all": "npm install --prefix backend && npm install --prefix frontend",
+    "db:init": "npm run db:init --prefix backend",
+    "dev:backend": "npm run dev --prefix backend",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "typecheck": "npm run typecheck --prefix backend && npm run typecheck --prefix frontend",
+    "test": "npm test --prefix backend",
+    "build": "npm run build --prefix frontend",
+    "start:local": "powershell -ExecutionPolicy Bypass -File .\\scripts\\start-local-with-tunnel.ps1",
+    "start:server": "node server/src/server.js",
+    "start:collector": "node collector-web/server.js",
+    "test:comet-summary": "node collector-web/scripts/test-comet-summary.js",
+    "test:comet-youtube": "node collector-web/scripts/test-comet-youtube.js",
+    "test:comet-sidecar-youtube": "node collector-web/scripts/test-comet-sidecar-youtube.js",
+    "test:comet-sidecar-simple": "node collector-web/scripts/test-comet-sidecar-simple.js",
+    "test:channel-contact": "node collector-web/scripts/test-channel-contact.js"
+  },
+  "dependencies": {
+    "longbridge": "^4.0.5",
+    "playwright-core": "^1.59.1",
+    "xlsx": "^0.18.5"
+  }
+}

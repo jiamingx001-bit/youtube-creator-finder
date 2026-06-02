@@ -3,6 +3,7 @@ import { handleJobsRoute } from "./jobs.js";
 import type { SqliteDatabase } from "../lib/db.js";
 import { handleExportsRoute } from "./exports.js";
 import { getQuotaSummary } from "../services/youtube/quotaService.js";
+import { handleChannelAnalysisRoute } from "./channelAnalysis.js";
 
 function setCorsHeaders(res: ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -35,6 +36,9 @@ export async function routeRequest(req: IncomingMessage, res: ServerResponse, db
 
   const jobsResult = await handleJobsRoute(req, res, url.pathname, db);
   if (jobsResult.handled) return;
+
+  const channelAnalysisResult = await handleChannelAnalysisRoute(req, res, url.pathname, db);
+  if (channelAnalysisResult.handled) return;
 
   const exportsResult = await handleExportsRoute(req, res, url.pathname, db);
   if (exportsResult.handled) return;

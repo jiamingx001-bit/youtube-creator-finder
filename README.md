@@ -29,6 +29,39 @@ keyword
 
 Contact scraping, Comet automation, and MiniMax analysis are not part of the current stable UI flow.
 
+## Creator Channel Analysis
+
+The app also includes a single-creator analysis module:
+
+```text
+channel URL / @handle / channel ID
+  -> resolve channel metadata
+  -> read uploads playlist
+  -> fetch recent videos from the last N days
+  -> enrich video metrics
+  -> compute per-video performance score
+  -> aggregate creator analysis score
+```
+
+Supported inputs:
+
+```text
+https://www.youtube.com/@creator
+https://www.youtube.com/channel/UC...
+@creator
+UC...
+```
+
+API flow:
+
+```powershell
+$job = Invoke-RestMethod "http://localhost:3011/api/channel-analysis/jobs" -Method Post -ContentType "application/json" -Body '{"channel_url":"https://www.youtube.com/@creator","lookback_days":30,"max_videos":100}'
+Invoke-RestMethod "http://localhost:3011/api/channel-analysis/jobs/$($job.job.id)/run" -Method Post
+Invoke-RestMethod "http://localhost:3011/api/channel-analysis/jobs/$($job.job.id)"
+```
+
+The frontend exposes this under `≤©÷˜∑÷Œˆ`.
+
 ## Repository Structure
 
 ```text
@@ -48,17 +81,55 @@ AGENTS.md             Product rules and mandatory scoring formulas
 - YouTube Data API key
 - Optional: Cloudflare account and `cloudflared` for team access
 
+## Quick Start
+
+For a teammate who just cloned the repository:
+
+```powershell
+git clone https://github.com/jiamingx001-bit/youtube-creator-finder.git
+cd youtube-creator-finder
+Copy-Item .env.example .env
+```
+
+Fill in `YOUTUBE_API_KEY` inside `.env`, then run:
+
+```powershell
+npm run install:all
+npm run db:init
+npm run typecheck
+npm test
+```
+
+Start the app in two terminals:
+
+Terminal 1:
+
+```powershell
+npm run dev:backend
+```
+
+Terminal 2:
+
+```powershell
+npm run dev:frontend
+```
+
+Then open the Vite local URL printed by the frontend terminal.
+
 ## Environment
 
 Copy `.env.example` to `.env` in the project root or configure equivalent environment variables:
 
 ```text
+PORT=3011
 YOUTUBE_API_KEY=
 APP_BASE_URL=http://localhost:3000
+YOUTUBE_DAILY_QUOTA_LIMIT=10000
 DEFAULT_SUB_MIN=3000
 DEFAULT_SUB_MAX=50000
 DEFAULT_MAX_CANDIDATES=200
 DEFAULT_LOOKBACK_DAYS=30
+PLAYWRIGHT_HEADLESS=false
 EXPORT_DIR=./data/exports
 ```
 
@@ -67,12 +138,9 @@ Do not commit `.env`, `.env.local`, SQLite databases, or export files.
 ## Local Backend
 
 ```powershell
-cd "C:\Users\ug1ra\Documents\New project\backend"
-npm install
+npm run install:all
 npm run db:init
-npm run typecheck
-npm test
-npm run dev
+npm run dev:backend
 ```
 
 Default backend health check:
@@ -84,11 +152,7 @@ http://localhost:3011/health
 ## Local Frontend
 
 ```powershell
-cd "C:\Users\ug1ra\Documents\New project\frontend"
-npm install
-npm run typecheck
-npm run build
-npm run dev
+npm run dev:frontend
 ```
 
 Open the Vite `Local:` URL shown in the terminal.
@@ -104,25 +168,24 @@ VITE_API_BASE_URL=http://localhost:3011
 Windows helper:
 
 ```text
-C:\Users\ug1ra\Desktop\ÂêØÂä®YouTubeÊΩúÂäõËÇ°ÊåñÊéò.bat
+C:\Users\ug1ra\Desktop\ÂêØÂä®YouTubeÊΩúÂäõËÇ°ÊåñÊé?bat
 ```
 
 Repository script:
 
 ```powershell
-cd "C:\Users\ug1ra\Documents\New project"
-.\scripts\start-local-with-tunnel.ps1
+npm run start:local
 ```
 
-The script starts the backend, starts a Cloudflare quick Tunnel, captures the generated `trycloudflare.com` URL, writes it to `frontend/.env.local`, and starts the frontend.
+The script starts the backend, starts a Cloudflare tunnel, writes the current backend URL to `frontend/.env.local`, and starts the frontend.
 
 If the Cloudflare Pages project exists:
 
 ```powershell
-.\scripts\start-local-with-tunnel.ps1 -UpdatePagesSecret -PagesProjectName youtube-finder
+.\scripts\start-local-with-tunnel.ps1 -UpdatePagesSecret -PagesProjectName youtube-finder -RedeployPagesAfterSecretUpdate -VerifyPagesHealth
 ```
 
-This updates the Pages `BACKEND_BASE_URL` secret so the fixed public frontend can keep proxying to the newest local Tunnel URL.
+This updates the Pages `BACKEND_BASE_URL` secret, redeploys the `main` production branch, and verifies that the public frontend is healthy again.
 
 ## Cloudflare Pages Deployment
 
@@ -198,3 +261,4 @@ npm run build
 ## License
 
 MIT
+

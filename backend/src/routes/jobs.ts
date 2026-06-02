@@ -26,13 +26,50 @@ export interface RouteResult {
   handled: boolean;
 }
 
+export function buildExportDownloadPath(exportId: string): string {
+  return `/api/exports/${exportId}/download`;
+}
+
+export function getRequestOrigin(req: IncomingMessage): string {
+  const forwardedProto = req.headers["x-forwarded-proto"];
+  const forwardedHost = req.headers["x-forwarded-host"];
+  const hostHeader = req.headers.host;
+
+  const protocol =
+    typeof forwardedProto === "string" && forwardedProto.trim()
+      ? forwardedProto.split(",")[0].trim()
+      : hostHeader && !/^localhost(?::\d+)?$/i.test(hostHeader)
+        ? "https"
+        : "http";
+
+  const host =
+    typeof forwardedHost === "string" && forwardedHost.trim()
+      ? forwardedHost.split(",")[0].trim()
+      : hostHeader;
+
+  if (!host) {
+    return `http://localhost:${env.PORT}`;
+  }
+
+  return `${protocol}://${host}`;
+}
+
+export function buildExportDownloadUrl(req: IncomingMessage, exportId: string): string {
+  return new URL(buildExportDownloadPath(exportId), `${getRequestOrigin(req)}/`).toString();
+}
+
 async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : {};
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw Object.assign(new SyntaxError("Invalid JSON in request body"), { isBadRequest: true });
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -165,6 +202,7 @@ function applyVideoMetric(db: SqliteDatabase, jobId: string, metric: YouTubeVide
     `UPDATE results SET
       title = COALESCE(NULLIF(?, ''), title),
       published_at = COALESCE(NULLIF(?, ''), published_at),
+      duration_seconds = ?,
       views = ?,
       likes = ?,
       comments = ?,
@@ -176,6 +214,7 @@ function applyVideoMetric(db: SqliteDatabase, jobId: string, metric: YouTubeVide
   ).run(
     metric.title,
     metric.published_at,
+    metric.duration_seconds,
     metric.views,
     metric.likes,
     metric.comments,
@@ -241,12 +280,12 @@ async function runEnrichment(db: SqliteDatabase, job: JobRecord): Promise<{
   if (!env.YOUTUBE_API_KEY) throw new Error("Missing YOUTUBE_API_KEY");
   const beforeRows = listResultsForJob(db, job.id);
   const videoIds = beforeRows.map((row) => row.video_id);
-  const videoResult = await enrichVideoMetrics(env.YOUTUBE_API_KEY, videoIds);
+  const videoResult = await enrichVideoMetricsCached(db, env.YOUTUBE_API_KEY, videoIds);
   const videoMetrics = videoResult.metrics;
   const videoChannelIds = videoMetrics.map((metric) => metric.channel_id);
   const fallbackChannelIds = beforeRows.map((row) => row.channel_id || "");
   const channelIds = [...new Set([...videoChannelIds, ...fallbackChannelIds].filter(Boolean))];
-  const channelResult = await enrichChannelMetrics(env.YOUTUBE_API_KEY, channelIds);
+  const channelResult = await enrichChannelMetricsCached(db, env.YOUTUBE_API_KEY, channelIds);
   const channelMetrics = channelResult.metrics;
 
   runInTransaction(db, () => {
@@ -354,7 +393,7 @@ function runShortlist(db: SqliteDatabase, job: JobRecord): { shortlisted_count: 
          AND pre_score IS NOT NULL
          AND subscribers BETWEEN ? AND ?
          AND days_since_publish <= ?
-         AND views >= 3000
+         AND views >= ${SHORTLIST_MIN_VIEWS}
          AND pre_score >= ?
        ORDER BY pre_score DESC, raw_search_rank ASC
        LIMIT ?`
@@ -388,7 +427,7 @@ function runShortlist(db: SqliteDatabase, job: JobRecord): { shortlisted_count: 
 
 function runExport(db: SqliteDatabase, job: JobRecord, format: "csv" | "xlsx"): ExportRecord {
   const results = db
-    .prepare("SELECT * FROM results WHERE job_id = ? ORDER BY pre_score DESC, raw_search_rank ASC")
+    .prepare("SELECT * FROM results WHERE job_id = ? AND status NOT IN ('rejected', 'failed') ORDER BY pre_score DESC, raw_search_rank ASC")
     .all(job.id) as unknown as CreatorResult[];
   const timestamp = nowIso();
   const exportId = randomUUID();
@@ -456,6 +495,79 @@ async function runAll(db: SqliteDatabase, job: JobRecord): Promise<Record<string
   return { search, enrichment, pre_score: preScore, shortlist };
 }
 
+const SHORTLIST_MIN_VIEWS = 3000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function enrichVideoMetricsCached(
+  db: SqliteDatabase,
+  apiKey: string,
+  videoIds: string[]
+): Promise<{ metrics: YouTubeVideoMetric[]; requests_made: number }> {
+  const now = Date.now();
+  const cached: YouTubeVideoMetric[] = [];
+  const uncached: string[] = [];
+
+  for (const id of videoIds) {
+    const row = db.prepare("SELECT data_json, cached_at FROM video_metrics_cache WHERE video_id = ?").get(id) as
+      | { data_json: string; cached_at: string }
+      | undefined;
+    if (row && now - new Date(row.cached_at).getTime() < CACHE_TTL_MS) {
+      cached.push(JSON.parse(row.data_json) as YouTubeVideoMetric);
+    } else {
+      uncached.push(id);
+    }
+  }
+
+  if (!uncached.length) return { metrics: cached, requests_made: 0 };
+
+  const result = await enrichVideoMetrics(apiKey, uncached);
+  const cacheTime = new Date().toISOString();
+  for (const metric of result.metrics) {
+    db.prepare("INSERT OR REPLACE INTO video_metrics_cache (video_id, data_json, cached_at) VALUES (?, ?, ?)").run(
+      metric.video_id,
+      JSON.stringify(metric),
+      cacheTime
+    );
+  }
+
+  return { metrics: [...cached, ...result.metrics], requests_made: result.requests_made };
+}
+
+async function enrichChannelMetricsCached(
+  db: SqliteDatabase,
+  apiKey: string,
+  channelIds: string[]
+): Promise<{ metrics: YouTubeChannelMetric[]; requests_made: number }> {
+  const now = Date.now();
+  const cached: YouTubeChannelMetric[] = [];
+  const uncached: string[] = [];
+
+  for (const id of channelIds) {
+    const row = db.prepare("SELECT data_json, cached_at FROM channel_metrics_cache WHERE channel_id = ?").get(id) as
+      | { data_json: string; cached_at: string }
+      | undefined;
+    if (row && now - new Date(row.cached_at).getTime() < CACHE_TTL_MS) {
+      cached.push(JSON.parse(row.data_json) as YouTubeChannelMetric);
+    } else {
+      uncached.push(id);
+    }
+  }
+
+  if (!uncached.length) return { metrics: cached, requests_made: 0 };
+
+  const result = await enrichChannelMetrics(apiKey, uncached);
+  const cacheTime = new Date().toISOString();
+  for (const metric of result.metrics) {
+    db.prepare("INSERT OR REPLACE INTO channel_metrics_cache (channel_id, data_json, cached_at) VALUES (?, ?, ?)").run(
+      metric.channel_id,
+      JSON.stringify(metric),
+      cacheTime
+    );
+  }
+
+  return { metrics: [...cached, ...result.metrics], requests_made: result.requests_made };
+}
+
 const unimplementedStageActions = new Set<string>([]);
 
 export async function handleJobsRoute(
@@ -465,9 +577,26 @@ export async function handleJobsRoute(
   db: SqliteDatabase
 ): Promise<RouteResult> {
   if (pathname === "/api/jobs") {
+    if (req.method === "GET") {
+      const jobs = db.prepare("SELECT * FROM jobs ORDER BY created_at DESC").all() as unknown as JobRecord[];
+      sendJson(res, 200, { ok: true, jobs });
+      return { handled: true };
+    }
     if (req.method !== "POST") return methodNotAllowed(res);
-    const body = await readJson(req);
-    const config = createJobSchema.parse(body);
+    let body: unknown;
+    try {
+      body = await readJson(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid JSON in request body" });
+      return { handled: true };
+    }
+    let config: ReturnType<typeof createJobSchema.parse>;
+    try {
+      config = createJobSchema.parse(body);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Invalid request parameters" });
+      return { handled: true };
+    }
     const timestamp = nowIso();
     const job: JobRecord = {
       id: randomUUID(),
@@ -538,7 +667,7 @@ export async function handleJobsRoute(
         job_id: jobId,
         action,
         export: result,
-        download_url: `http://localhost:${env.PORT}/api/exports/${result.id}/download`
+        download_url: buildExportDownloadUrl(req, result.id)
       });
       return { handled: true };
     }
@@ -560,6 +689,10 @@ export async function handleJobsRoute(
       return { handled: true };
     }
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      sendJson(res, 400, { ok: false, job_id: jobId, action, error: "Invalid JSON in request body" });
+      return { handled: true };
+    }
     const errorPayload = structuredError(error);
     updateJobStage(db, jobId, "failed", String(errorPayload.message || "Unknown error"));
     sendJson(res, error instanceof YouTubeApiError ? 502 : 500, { ok: false, job_id: jobId, action, error: errorPayload });

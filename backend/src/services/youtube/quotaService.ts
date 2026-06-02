@@ -6,7 +6,7 @@ import { nowIso } from "../../lib/time.js";
 
 export interface QuotaUsageRecordInput {
   jobId?: string | null;
-  actionType: "search.list" | "videos.list" | "channels.list";
+  actionType: "search.list" | "videos.list" | "channels.list" | "playlistItems.list";
   units: number;
   detail?: Record<string, unknown>;
 }

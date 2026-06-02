@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>个股 Live 看板</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+      :root {
+        --bg: #f4efe5;
+        --paper: #fffaf1;
+        --panel: rgba(255, 250, 241, 0.9);
+        --ink: #1c1b19;
+        --muted: #635d56;
+        --line: rgba(28, 27, 25, 0.12);
+        --accent: #b94f27;
+        --accent-2: #1e5b63;
+        --green: #12805c;
+        --red: #ba3a2f;
+        --gold: #b88a2a;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at top left, rgba(185, 79, 39, 0.08), transparent 28%),
+          radial-gradient(circle at bottom right, rgba(30, 91, 99, 0.08), transparent 24%),
+          linear-gradient(180deg, #f7f1e7 0%, #efe5d5 100%);
+      }
+
+      .shell {
+        max-width: 1500px;
+        margin: 0 auto;
+        padding: 28px 18px 42px;
+      }
+
+      .hero {
+        background: linear-gradient(135deg, rgba(28, 27, 25, 0.96), rgba(54, 42, 32, 0.95));
+        color: #f8f2e8;
+        border-radius: 24px;
+        padding: 28px;
+        box-shadow: 0 24px 60px rgba(46, 35, 22, 0.18);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .hero-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        align-items: flex-start;
+        flex-wrap: wrap;
+      }
+
+      .eyebrow {
+        text-transform: uppercase;
+        letter-spacing: 0.16em;
+        font-size: 12px;
+        color: rgba(248, 242, 232, 0.68);
+        margin-bottom: 10px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(30px, 4vw, 48px);
+        line-height: 1;
+      }
+
+      .hero-sub {
+        margin-top: 10px;
+        color: rgba(248, 242, 232, 0.74);
+        max-width: 760px;
+        line-height: 1.65;
+      }
+
+      .toolbar {
+        display: grid;
+        grid-template-columns: minmax(220px, 1.3fr) repeat(2, minmax(150px, 0.7fr)) auto auto;
+        gap: 12px;
+        margin-top: 26px;
+      }
+
+      .field {
+        display: grid;
+        gap: 6px;
+      }
+
+      .field label {
+        font-size: 12px;
+        color: rgba(248, 242, 232, 0.72);
+      }
+
+      input, select, button {
+        font: inherit;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        padding: 12px 14px;
+      }
+
+      input, select {
+        background: rgba(255, 248, 240, 0.94);
+        color: var(--ink);
+      }
+
+      button {
+        cursor: pointer;
+        font-weight: 700;
+      }
+
+      .primary {
+        background: linear-gradient(135deg, #cf6438, #b94f27);
+        color: white;
+        border-color: rgba(255, 255, 255, 0.08);
+      }
+
+      .ghost {
+        background: rgba(255, 255, 255, 0.06);
+        color: #f8f2e8;
+      }
+
+      .hero-grid {
+        margin-top: 22px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(180px, 1fr));
+        gap: 14px;
+      }
+
+      .hero-card {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 18px;
+        padding: 16px;
+      }
+
+      .hero-card .label {
+        font-size: 12px;
+        color: rgba(248, 242, 232, 0.64);
+        margin-bottom: 8px;
+      }
+
+      .hero-card .value {
+        font-size: 30px;
+        font-weight: 800;
+      }
+
+      .hero-card .sub {
+        margin-top: 8px;
+        font-size: 13px;
+        color: rgba(248, 242, 232, 0.7);
+        line-height: 1.55;
+      }
+
+      .positive { color: #56d7a7; }
+      .negative { color: #ff8e7f; }
+      .neutral { color: #f3cf88; }
+
+      .section-grid {
+        display: grid;
+        grid-template-columns: 1.2fr 0.8fr;
+        gap: 18px;
+        margin-top: 18px;
+      }
+
+      .card {
+        background: var(--panel);
+        backdrop-filter: blur(14px);
+        border-radius: 22px;
+        border: 1px solid rgba(28, 27, 25, 0.08);
+        padding: 20px;
+        box-shadow: 0 18px 38px rgba(57, 40, 22, 0.08);
+      }
+
+      .card h2 {
+        margin: 0 0 14px;
+        font-size: 18px;
+      }
+
+      .note {
+        color: var(--muted);
+        line-height: 1.7;
+        font-size: 14px;
+      }
+
+      .mini-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 14px;
+      }
+
+      .mini {
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px;
+        background: rgba(255, 255, 255, 0.44);
+      }
+
+      .mini .label {
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .mini .value {
+        margin-top: 8px;
+        font-size: 22px;
+        font-weight: 700;
+      }
+
+      .chart-wrap {
+        position: relative;
+        height: 320px;
+      }
+
+      .indicator-wrap {
+        position: relative;
+        height: 120px;
+        margin-top: 12px;
+      }
+
+      .toggle-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+
+      .toggle {
+        background: rgba(255,255,255,0.55);
+        border: 1px solid var(--line);
+        color: var(--ink);
+        padding: 8px 12px;
+        border-radius: 999px;
+        font-size: 13px;
+      }
+
+      .toggle.active {
+        background: #1f5e67;
+        color: white;
+        border-color: #1f5e67;
+      }
+
+      .sentiment-bar {
+        height: 14px;
+        border-radius: 999px;
+        background: #eadfce;
+        overflow: hidden;
+        display: flex;
+        margin-top: 14px;
+      }
+
+      .sentiment-bar span { height: 100%; }
+
+      .list, .timeline {
+        display: grid;
+        gap: 12px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .list li, .timeline li {
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px;
+        background: rgba(255,255,255,0.55);
+        line-height: 1.7;
+      }
+
+      .timeline .time {
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
+
+      .evidence-title {
+        font-weight: 700;
+      }
+
+      .source-link {
+        color: var(--accent-2);
+        text-decoration: none;
+        word-break: break-all;
+      }
+
+      .warning {
+        margin-top: 14px;
+        border: 1px dashed rgba(185, 79, 39, 0.32);
+        color: #8a3f22;
+        background: rgba(185, 79, 39, 0.06);
+        border-radius: 16px;
+        padding: 12px 14px;
+        font-size: 13px;
+        line-height: 1.65;
+      }
+
+      .footer-link {
+        margin-top: 18px;
+        font-size: 13px;
+      }
+
+      .footer-link a {
+        color: var(--accent-2);
+        text-decoration: none;
+      }
+
+      @media (max-width: 1100px) {
+        .toolbar, .section-grid, .hero-grid, .mini-row {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <section class="hero">
+        <div class="hero-top">
+          <div>
+            <div class="eyebrow">Live Stock Board</div>
+            <h1>个股看板</h1>
+            <div class="hero-sub">
+              用富途行情、资金、新闻和社区讨论，把一只股票拆成“价格状态、情绪、资金、事件、下一步关注点”六个观察面。
+            </div>
+          </div>
+          <div class="footer-link">
+            <a href="/">返回工具首页</a>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="field">
+            <label>股票代码</label>
+            <input id="codeInput" value="HK.00700" placeholder="例如 HK.00700 / US.AAPL" />
+          </div>
+          <div class="field">
+            <label>区间</label>
+            <select id="viewSelect">
+              <option value="y1">近 1 年</option>
+              <option value="d90">近 3 月</option>
+              <option value="d30">近 1 月</option>
+              <option value="d7">近 1 周</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>刷新方式</label>
+            <select id="autoRefresh">
+              <option value="0">手动</option>
+              <option value="60">每 60 秒</option>
+            </select>
+          </div>
+          <button class="primary" id="loadBtn">更新看板</button>
+          <button class="ghost" id="reloadBtn">仅刷新</button>
+        </div>
+
+        <div class="hero-grid">
+          <div class="hero-card">
+            <div class="label">当前价格</div>
+            <div class="value" id="heroPrice">--</div>
+            <div class="sub" id="heroChange">等待数据</div>
+          </div>
+          <div class="hero-card">
+            <div class="label">价格状态</div>
+            <div class="value" id="heroRegime">--</div>
+            <div class="sub" id="heroRegimeText">--</div>
+          </div>
+          <div class="hero-card">
+            <div class="label">市场情绪</div>
+            <div class="value" id="heroSentiment">--</div>
+            <div class="sub" id="heroFear">--</div>
+          </div>
+          <div class="hero-card">
+            <div class="label">资金倾向</div>
+            <div class="value" id="heroCapital">--</div>
+            <div class="sub" id="heroUpdated">--</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-grid">
+        <div class="card">
+          <h2>近 1 年走势和当前价格状态</h2>
+          <div class="toggle-row" id="rangeToggles">
+            <button class="toggle active" data-view="y1">1Y</button>
+            <button class="toggle" data-view="d90">3M</button>
+            <button class="toggle" data-view="d30">1M</button>
+            <button class="toggle" data-view="d7">1W</button>
+          </div>
+          <div class="chart-wrap"><canvas id="priceChart"></canvas></div>
+          <div class="indicator-wrap"><canvas id="macdChart"></canvas></div>
+          <div class="indicator-wrap"><canvas id="rsiChart"></canvas></div>
+          <div class="indicator-wrap"><canvas id="kdjChart"></canvas></div>
+        </div>
+
+        <div class="card">
+          <h2>价格状态摘要</h2>
+          <div class="note" id="priceSummary">等待数据。</div>
+          <div class="mini-row">
+            <div class="mini">
+              <div class="label">年内高点</div>
+              <div class="value" id="yearHigh">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">年内低点</div>
+              <div class="value" id="yearLow">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">距高点 / 低点</div>
+              <div class="value" id="distances">--</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-grid">
+        <div class="card">
+          <h2>市场情绪</h2>
+          <div class="mini-row">
+            <div class="mini">
+              <div class="label">情绪结论</div>
+              <div class="value" id="sentimentLabel">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">恐慌指数代理</div>
+              <div class="value" id="fearScore">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">情绪标签</div>
+              <div class="value" id="fearLabel">--</div>
+            </div>
+          </div>
+          <div class="sentiment-bar">
+            <span id="bullBar" style="background:#12805c;width:0%"></span>
+            <span id="neutralBar" style="background:#b88a2a;width:0%"></span>
+            <span id="bearBar" style="background:#ba3a2f;width:0%"></span>
+          </div>
+          <div class="note" id="sentimentBreakdown" style="margin-top:10px;">等待数据。</div>
+          <ul class="list" id="opinionList"></ul>
+        </div>
+
+        <div class="card">
+          <h2>资金流向和分布</h2>
+          <div class="mini-row">
+            <div class="mini">
+              <div class="label">近端净流</div>
+              <div class="value" id="capitalNet">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">资金判断</div>
+              <div class="value" id="capitalLabel">--</div>
+            </div>
+            <div class="mini">
+              <div class="label">主导资金层级</div>
+              <div class="value" id="capitalDominant">--</div>
+            </div>
+          </div>
+          <div class="chart-wrap" style="height:220px;margin-top:16px;"><canvas id="capitalChart"></canvas></div>
+          <ul class="list" id="capitalBuckets"></ul>
+        </div>
+      </section>
+
+      <section class="section-grid">
+        <div class="card">
+          <h2>个股解读</h2>
+          <div class="note" id="digestConclusion">等待数据。</div>
+          <ul class="list" id="digestSignals"></ul>
+        </div>
+
+        <div class="card">
+          <h2>今天发生了什么</h2>
+          <ul class="timeline" id="todayTimeline"></ul>
+        </div>
+      </section>
+
+      <section class="section-grid">
+        <div class="card">
+          <h2>下一步关注点</h2>
+          <ul class="list" id="watchList"></ul>
+        </div>
+
+        <div class="card">
+          <h2>关键证据</h2>
+          <ul class="list" id="evidenceList"></ul>
+          <div class="warning" id="warningBox" hidden></div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      let boardData = null;
+      let refreshTimer = null;
+      let priceChart = null;
+      let macdChart = null;
+      let rsiChart = null;
+      let kdjChart = null;
+      let capitalChart = null;
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function fmtNum(value, digits = 2) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return "--";
+        return n.toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      }
+
+      function fmtSigned(value, suffix = "", digits = 2) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return "--";
+        const sign = n > 0 ? "+" : "";
+        return `${sign}${fmtNum(n, digits)}${suffix}`;
+      }
+
+      function shortTime(value) {
+        if (!value) return "--";
+        return String(value).slice(5, 16).replace("T", " ");
+      }
+
+      function setRange(view) {
+        $("viewSelect").value = view;
+        document.querySelectorAll("#rangeToggles .toggle").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.view === view);
+        });
+        if (boardData) renderCharts();
+      }
+
+      function buildLineChart(ctx, config) {
+        return new Chart(ctx, {
+          type: config.type || "line",
+          data: config.data,
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { intersect: false, mode: "index" },
+            plugins: { legend: { display: config.legend ?? false } },
+            scales: {
+              x: { ticks: { maxTicksLimit: 8, color: "#635d56" }, grid: { color: "rgba(28,27,25,0.06)" } },
+              y: { ticks: { color: "#635d56" }, grid: { color: "rgba(28,27,25,0.06)" } }
+            }
+          }
+        });
+      }
+
+      function destroyCharts() {
+        [priceChart, macdChart, rsiChart, kdjChart, capitalChart].forEach((chart) => chart && chart.destroy());
+      }
+
+      function renderCharts() {
+        const view = $("viewSelect").value;
+        const kline = boardData?.trend?.views?.[view] || boardData?.trend?.kline || [];
+        const indicatorMap = new Map((boardData?.trend?.indicators || []).map((item) => [item.time, item]));
+        const labels = kline.map((item) => String(item.time || "").slice(5, 10));
+        const closeValues = kline.map((item) => Number(item.close) || 0);
+        const indicatorRows = kline.map((item) => indicatorMap.get(item.time));
+
+        destroyCharts();
+
+        priceChart = buildLineChart($("priceChart"), {
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "收盘价",
+                data: closeValues,
+                borderColor: "#b94f27",
+                backgroundColor: "rgba(185,79,39,0.12)",
+                borderWidth: 2,
+                pointRadius: 0,
+                fill: true,
+                tension: 0.25
+              }
+            ]
+          }
+        });
+
+        macdChart = buildLineChart($("macdChart"), {
+          data: {
+            labels,
+            datasets: [
+              {
+                type: "bar",
+                label: "MACD Histogram",
+                data: indicatorRows.map((row) => row?.macd?.histogram ?? null),
+                backgroundColor: indicatorRows.map((row) => (row?.macd?.histogram ?? 0) >= 0 ? "rgba(18,128,92,0.45)" : "rgba(186,58,47,0.45)")
+              },
+              {
+                label: "DIF",
+                data: indicatorRows.map((row) => row?.macd?.dif ?? null),
+                borderColor: "#1e5b63",
+                pointRadius: 0,
+                borderWidth: 2
+              },
+              {
+                label: "DEA",
+                data: indicatorRows.map((row) => row?.macd?.dea ?? null),
+                borderColor: "#b88a2a",
+                pointRadius: 0,
+                borderWidth: 2
+              }
+            ]
+          },
+          legend: true
+        });
+
+        rsiChart = buildLineChart($("rsiChart"), {
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "RSI(14)",
+                data: indicatorRows.map((row) => row?.rsi ?? null),
+                borderColor: "#7a4d9e",
+                pointRadius: 0,
+                borderWidth: 2
+              }
+            ]
+          },
+          legend: true
+        });
+
+        kdjChart = buildLineChart($("kdjChart"), {
+          data: {
+            labels,
+            datasets: [
+              { label: "K", data: indicatorRows.map((row) => row?.kdj?.k ?? null), borderColor: "#b94f27", pointRadius: 0, borderWidth: 2 },
+              { label: "D", data: indicatorRows.map((row) => row?.kdj?.d ?? null), borderColor: "#1e5b63", pointRadius: 0, borderWidth: 2 },
+              { label: "J", data: indicatorRows.map((row) => row?.kdj?.j ?? null), borderColor: "#b88a2a", pointRadius: 0, borderWidth: 2 }
+            ]
+          },
+          legend: true
+        });
+
+        const capitalSeries = boardData?.capital?.series || [];
+        capitalChart = buildLineChart($("capitalChart"), {
+          data: {
+            labels: capitalSeries.map((item) => shortTime(item.time)),
+            datasets: [
+              {
+                label: "净流向",
+                data: capitalSeries.map((item) => item.value),
+                borderColor: "#1e5b63",
+                backgroundColor: "rgba(30,91,99,0.12)",
+                pointRadius: 2,
+                borderWidth: 2,
+                fill: true,
+                tension: 0.25
+              }
+            ]
+          },
+          legend: true
+        });
+      }
+
+      function renderList(id, items, renderer, emptyText = "暂无数据") {
+        const el = $(id);
+        if (!items || !items.length) {
+          el.innerHTML = `<li>${emptyText}</li>`;
+          return;
+        }
+        el.innerHTML = items.map(renderer).join("");
+      }
+
+      function renderBoard() {
+        const data = boardData;
+        const snap = data.snapshot || {};
+        const priceStatus = data.priceStatus || {};
+        const sentiment = data.sentiment || {};
+        const fearGreed = sentiment.fearGreed || {};
+        const capital = data.capital || {};
+        const dominant = capital.dominant || {};
+
+        $("heroPrice").textContent = fmtNum(snap.last_price);
+        $("heroChange").innerHTML = `日内 ${fmtSigned(priceStatus.changePct, "%")} · ${snap.name || data.code || ""}`;
+        $("heroChange").className = `sub ${priceStatus.changePct >= 0 ? "positive" : "negative"}`;
+        $("heroRegime").textContent = priceStatus.regime || "--";
+        $("heroRegimeText").textContent = priceStatus.summary || "--";
+        $("heroSentiment").textContent = sentiment.label || "--";
+        $("heroFear").textContent = `${fmtNum(fearGreed.score, 1)} / 100 · ${fearGreed.label || "--"}`;
+        $("heroCapital").textContent = capital.trendLabel || "--";
+        $("heroUpdated").textContent = `更新时间 ${shortTime(data.updatedAt)}`;
+
+        $("priceSummary").textContent = priceStatus.summary || "暂无价格状态说明。";
+        $("yearHigh").textContent = fmtNum(priceStatus.yearHigh);
+        $("yearLow").textContent = fmtNum(priceStatus.yearLow);
+        $("distances").textContent = `${fmtNum(priceStatus.distanceToHigh, 1)}% / ${fmtNum(priceStatus.distanceToLow, 1)}%`;
+
+        $("sentimentLabel").textContent = sentiment.label || "--";
+        $("fearScore").textContent = fmtNum(fearGreed.score, 1);
+        $("fearLabel").textContent = fearGreed.label || "--";
+        $("bullBar").style.width = `${sentiment.bullPct || 0}%`;
+        $("neutralBar").style.width = `${sentiment.neutralPct || 0}%`;
+        $("bearBar").style.width = `${sentiment.bearPct || 0}%`;
+        $("sentimentBreakdown").textContent = `偏乐观 ${sentiment.bullPct || 0}% · 中性 ${sentiment.neutralPct || 0}% · 偏谨慎 ${sentiment.bearPct || 0}%`;
+
+        renderList("opinionList", sentiment.topOpinions || [], (item) => `
+          <li>
+            <div class="time">${shortTime(item.publishedAt)}</div>
+            <div>${item.text}</div>
+          </li>
+        `, "暂无社区讨论样本。");
+
+        $("capitalNet").textContent = fmtSigned(capital.latestNet);
+        $("capitalLabel").textContent = capital.trendLabel || "--";
+        $("capitalDominant").textContent = dominant.label ? `${dominant.label} ${fmtSigned(dominant.net)}` : "--";
+
+        renderList("capitalBuckets", capital.buckets || [], (item) => `
+          <li>
+            <div class="evidence-title">${item.label}</div>
+            <div>流入 ${fmtNum(item.inflow)} · 流出 ${fmtNum(item.outflow)} · 净额 ${fmtSigned(item.net)}</div>
+          </li>
+        `, "暂无资金分布数据。");
+
+        $("digestConclusion").textContent = data.digest?.conclusion || "暂无个股解读。";
+        renderList("digestSignals", data.digest?.signals || [], (item) => `<li>${item}</li>`, "暂无关键信号。");
+
+        renderList("todayTimeline", data.todayEvents || [], (item) => `
+          <li>
+            <div class="time">${shortTime(item.publishTime)}</div>
+            <div class="evidence-title">${item.title}</div>
+            <div><a class="source-link" href="${item.url}" target="_blank" rel="noopener noreferrer">${item.url}</a></div>
+          </li>
+        `, "今天暂未抓到新的新闻事件。");
+
+        renderList("watchList", data.watchPoints || [], (item) => `<li>${item}</li>`, "暂无下一步关注点。");
+
+        renderList("evidenceList", data.digest?.evidence || [], (item) => `
+          <li>
+            <div class="time">${shortTime(item.publishTime)}</div>
+            <div class="evidence-title">${item.title}</div>
+            <div><a class="source-link" href="${item.url}" target="_blank" rel="noopener noreferrer">${item.url}</a></div>
+          </li>
+        `, "暂无关键证据。");
+
+        if (data.warnings?.length) {
+          $("warningBox").hidden = false;
+          $("warningBox").textContent = `当前有部分模块未取到实时数据：${data.warnings.join(" | ")}`;
+        } else {
+          $("warningBox").hidden = true;
+        }
+
+        renderCharts();
+      }
+
+      async function loadBoard() {
+        const code = $("codeInput").value.trim();
+        if (!code) return;
+        $("loadBtn").disabled = true;
+        $("reloadBtn").disabled = true;
+        try {
+          const res = await fetch(`/api/stock-dashboard?code=${encodeURIComponent(code)}`);
+          const payload = await res.json();
+          if (!res.ok || !payload.ok) throw new Error(payload.error || "加载失败");
+          boardData = payload.data;
+          renderBoard();
+        } catch (error) {
+          alert(`加载失败：${error.message}`);
+        } finally {
+          $("loadBtn").disabled = false;
+          $("reloadBtn").disabled = false;
+        }
+      }
+
+      function applyAutoRefresh() {
+        if (refreshTimer) clearInterval(refreshTimer);
+        const interval = Number($("autoRefresh").value || 0);
+        if (interval > 0) {
+          refreshTimer = setInterval(() => {
+            if (document.visibilityState === "visible") loadBoard();
+          }, interval * 1000);
+        }
+      }
+
+      $("loadBtn").addEventListener("click", loadBoard);
+      $("reloadBtn").addEventListener("click", loadBoard);
+      $("autoRefresh").addEventListener("change", applyAutoRefresh);
+      $("viewSelect").addEventListener("change", () => setRange($("viewSelect").value));
+      document.querySelectorAll("#rangeToggles .toggle").forEach((btn) => {
+        btn.addEventListener("click", () => setRange(btn.dataset.view));
+      });
+
+      applyAutoRefresh();
+      loadBoard();
+    </script>
+  </body>
+</html>

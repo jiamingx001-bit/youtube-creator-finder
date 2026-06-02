@@ -28,6 +28,10 @@ backend/data/exports/*
 # Browser profiles and experiments
 .tmp-comet-profile/
 .tmp-comet-profile-channel/
+collector-web/tmp/
+collector-web/*.log
+collector-web/tmp-server.*.log
+collector-web/collector*.log
 
 # Logs
 *.log

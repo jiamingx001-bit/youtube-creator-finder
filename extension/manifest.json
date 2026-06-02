@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "YT Filter MVP",
+  "version": "0.1.0",
+  "description": "Injects a filter panel on YouTube search pages and ranks results via local scoring API.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "http://localhost:3011/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["src/content.js"],
+      "css": ["src/panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -27,6 +27,7 @@ export interface CreatorResult {
   raw_search_rank: number | null;
   search_page: number | null;
   search_source: string | null;
+  duration_seconds: number | null;
   views: number;
   likes: number;
   comments: number;

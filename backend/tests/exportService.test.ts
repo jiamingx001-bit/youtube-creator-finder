@@ -19,6 +19,7 @@ function createResult(overrides: Partial<CreatorResult> = {}): CreatorResult {
     raw_search_rank: 1,
     search_page: 1,
     search_source: "youtube_api_search",
+    duration_seconds: null,
     views: 10000,
     likes: 300,
     comments: 50,
@@ -74,9 +75,10 @@ afterEach(() => {
 
 describe("export service", () => {
   it("creates export rows with explicit columns", () => {
-    const rows = createExportRows([createResult()]);
+    const rows = createExportRows([createResult({ channel_country: "US" })]);
     expect(Object.keys(rows[0])).toEqual(exportColumns.map((column) => column.label));
     expect(rows[0].title).toBe("Test Video");
+    expect(rows[0].channel_country).toBe("US");
     expect(rows[0].pre_score).toBe(96);
   });
 
@@ -91,6 +93,7 @@ describe("export service", () => {
 
     const csvContent = fs.readFileSync(csvPath, "utf8");
     expect(csvContent).toContain("video_id");
+    expect(csvContent).toContain("channel_country");
     expect(csvContent).toContain("Test Video");
     expect(fs.existsSync(xlsxPath)).toBe(true);
     expect(fs.statSync(xlsxPath).size).toBeGreaterThan(0);
