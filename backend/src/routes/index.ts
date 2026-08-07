@@ -4,6 +4,7 @@ import type { SqliteDatabase } from "../lib/db.js";
 import { handleExportsRoute } from "./exports.js";
 import { getQuotaSummary } from "../services/youtube/quotaService.js";
 import { handleChannelAnalysisRoute } from "./channelAnalysis.js";
+import { handleTikTokRoute } from "./tiktok.js";
 
 function setCorsHeaders(res: ServerResponse): void {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -39,6 +40,9 @@ export async function routeRequest(req: IncomingMessage, res: ServerResponse, db
 
   const channelAnalysisResult = await handleChannelAnalysisRoute(req, res, url.pathname, db);
   if (channelAnalysisResult.handled) return;
+
+  const tiktokResult = await handleTikTokRoute(req, res, url.pathname);
+  if (tiktokResult.handled) return;
 
   const exportsResult = await handleExportsRoute(req, res, url.pathname, db);
   if (exportsResult.handled) return;

@@ -242,3 +242,80 @@ export interface ChannelAnalysisDetailResponse {
   job: ChannelAnalysisJobRecord;
   result: ChannelAnalysisResultRecord | null;
 }
+
+export type TikTokTaskKind = "search" | "profile-enrich" | "visual-analyze" | "score";
+export type TikTokJobStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface TikTokAccountSummary {
+  handle?: string;
+  author?: string;
+  uniqueId?: string;
+  username?: string;
+  homepage?: string;
+  profileUrl?: string;
+  url?: string;
+  country?: string;
+  region?: string;
+  followers?: number;
+  followerCount?: number;
+  finalScore?: number;
+  score?: number;
+  genericDiscoveryScore?: number;
+  amateurViralScore?: number;
+  professionalCreatorScore?: number;
+  targetRelevance?: number;
+  qualifies?: boolean;
+  creatorType?: string;
+  recommendation?: string;
+  error?: string;
+  accountSummary?: {
+    creatorType?: string;
+    [key: string]: unknown;
+  };
+  stats?: {
+    followerCount?: number;
+  };
+  brandSafety?: {
+    level?: string;
+  };
+}
+
+export interface TikTokJobResult {
+  outputPath?: string;
+  outputFile?: string;
+  csvPath?: string;
+  accounts?: TikTokAccountSummary[];
+  creators?: TikTokAccountSummary[];
+  rows?: TikTokAccountSummary[];
+  topAccounts?: TikTokAccountSummary[];
+  providerSummary?: Array<{
+    provider?: string;
+    accounts?: TikTokAccountSummary[];
+  }>;
+  target?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface TikTokJobRecord {
+  id: string;
+  kind: TikTokTaskKind;
+  status: TikTokJobStatus;
+  command: string[];
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  returncode: number | null;
+  stdout: string;
+  stderr: string;
+  result: TikTokJobResult | null;
+}
+
+export interface TikTokHealth {
+  ok: boolean;
+  script_root: string;
+  scripts: Record<string, boolean>;
+  env: {
+    TIKHUB_KEY: boolean;
+    FOXCODE_API_KEY: boolean;
+  };
+}

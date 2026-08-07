@@ -37,14 +37,15 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
 input,
-select {
+select,
+textarea {
   width: 100%;
-  min-height: 42px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(0, 0, 0, 0.18);
@@ -54,9 +55,22 @@ select {
 }
 
 input:focus,
-select:focus {
+select:focus,
+textarea:focus {
   border-color: rgba(140, 82, 255, 0.8);
   box-shadow: 0 0 0 1px rgba(140, 82, 255, 0.45);
+}
+
+input,
+select {
+  min-height: 42px;
+}
+
+textarea {
+  min-height: 120px;
+  padding: 12px;
+  line-height: 1.55;
+  resize: vertical;
 }
 
 option {
@@ -724,7 +738,8 @@ a {
 
 .ghost-button:disabled,
 .primary-button:disabled,
-.side-nav__new-task:disabled {
+.side-nav__new-task:disabled,
+.dashboard-action:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -953,6 +968,11 @@ a {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.stat-value--small {
+  font-size: 1rem;
+  line-height: 1.35;
 }
 
 .stat-footnote {
@@ -1196,6 +1216,59 @@ a {
 
 .results-table-wrap {
   overflow: auto;
+}
+
+.tiktok-form-stack {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.tiktok-form-stack label {
+  display: grid;
+  gap: 8px;
+}
+
+.tiktok-form-stack label > span {
+  color: #9ea9c9;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tiktok-action-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tiktok-result-wrap {
+  max-height: 520px;
+}
+
+.detail-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #a8b2d0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.tiktok-log {
+  max-height: 220px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  color: #dbe4ff;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .results-table {
@@ -1680,7 +1753,8 @@ a {
   .config-grid,
   .stats-grid,
   .filter-grid,
-  .metric-grid {
+  .metric-grid,
+  .tiktok-action-grid {
     grid-template-columns: 1fr;
   }
 

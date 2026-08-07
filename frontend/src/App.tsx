@@ -1,10 +1,14 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import {
+  createTikTokTask,
   createChannelAnalysisJob,
   createJob,
   fetchJob,
   fetchJobs,
   fetchQuotaSummary,
+  fetchTikTokHealth,
+  fetchTikTokJob,
+  fetchTikTokJobs,
   runBatchChannelAnalysis,
   runChannelAnalysis,
   runExport,
@@ -21,7 +25,10 @@ import type {
   JobRecord,
   OpportunityTier,
   QuotaSummary,
-  ResultStatus
+  ResultStatus,
+  TikTokAccountSummary,
+  TikTokHealth,
+  TikTokJobRecord
 } from "./types";
 
 const defaultForm: CreateJobInput = {
@@ -34,7 +41,7 @@ const defaultForm: CreateJobInput = {
   minimum_pre_score: 55
 };
 
-type AppMode = "home" | "workspace" | "channelAnalysis";
+type AppMode = "home" | "workspace" | "channelAnalysis" | "tiktokDiscovery";
 type SortDirection = "asc" | "desc";
 type SortKey =
   | "title"
@@ -404,6 +411,71 @@ function summarizeActionResult(action: string, payload: unknown): string {
   }
 }
 
+const tiktokStatusLabels: Record<TikTokJobRecord["status"], string> = {
+  queued: "排队中",
+  running: "运行中",
+  succeeded: "已完成",
+  failed: "失败"
+};
+
+function getTikTokAccounts(job: TikTokJobRecord | null): TikTokAccountSummary[] {
+  const result = job?.result;
+  if (!result) return [];
+  const candidates = [result.accounts, result.creators, result.rows, result.topAccounts];
+  const directAccounts = candidates.find((items): items is TikTokAccountSummary[] => Array.isArray(items));
+  if (directAccounts) return directAccounts;
+  if (Array.isArray(result.providerSummary)) {
+    return result.providerSummary.flatMap((provider) => (Array.isArray(provider.accounts) ? provider.accounts : []));
+  }
+  return [];
+}
+
+function getTikTokOutputPath(job: TikTokJobRecord | null): string {
+  const result = job?.result;
+  if (!result) return "";
+  return result.outputPath || result.outputFile || result.csvPath || "";
+}
+
+function getTikTokHandle(account: TikTokAccountSummary): string {
+  return account.handle || account.author || account.uniqueId || account.username || "-";
+}
+
+function getTikTokProfileUrl(account: TikTokAccountSummary): string {
+  const direct = account.homepage || account.profileUrl || account.url;
+  if (direct) return direct;
+  const handle = getTikTokHandle(account).replace(/^@/, "");
+  return handle && handle !== "-" ? `https://www.tiktok.com/@${handle}` : "";
+}
+
+function getTikTokScore(account: TikTokAccountSummary): string {
+  const score =
+    account.genericDiscoveryScore ??
+    account.finalScore ??
+    account.score ??
+    account.professionalCreatorScore ??
+    account.amateurViralScore ??
+    account.targetRelevance;
+  return typeof score === "number" ? score.toFixed(1) : account.recommendation || account.brandSafety?.level || account.error || "-";
+}
+
+function getTikTokTypeLabel(account: TikTokAccountSummary, kind?: TikTokJobRecord["kind"]): string {
+  if (account.creatorType) return account.creatorType;
+  if (account.accountSummary?.creatorType) return account.accountSummary.creatorType;
+  if (account.recommendation) return account.recommendation;
+  if (kind === "profile-enrich") return account.brandSafety?.level ? `主页增强·${account.brandSafety.level}` : "主页已增强";
+  if (kind === "visual-analyze") return "待双标准评分";
+  if (kind === "score") return "已评分";
+  if (kind === "search") return account.qualifies ? "高潜候选" : "初筛候选";
+  return "待视觉分析";
+}
+
+function getTikTokActionLabel(action: TikTokJobRecord["kind"]): string {
+  if (action === "search") return "搜索候选";
+  if (action === "profile-enrich") return "主页增强";
+  if (action === "visual-analyze") return "视觉分析";
+  return "双标准评分";
+}
+
 export default function App() {
   const [mode, setMode] = useState<AppMode>("home");
   const [form, setForm] = useState<CreateJobInput>(defaultForm);
@@ -423,6 +495,18 @@ export default function App() {
   const [fixedMetricTooltip, setFixedMetricTooltip] = useState<FixedMetricTooltipState | null>(null);
   const [batchAnalysisResults, setBatchAnalysisResults] = useState<ChannelAnalysisDetailResponse[]>([]);
   const [batchAnalysisProgress, setBatchAnalysisProgress] = useState<{ done: number; total: number } | null>(null);
+  const [tiktokForm, setTikTokForm] = useState({
+    keyword: "roblox",
+    region: "US",
+    handles: "",
+    limit: 10,
+    videos: 2,
+    frames: 3,
+    scoreInput: ""
+  });
+  const [tiktokHealth, setTikTokHealth] = useState<TikTokHealth | null>(null);
+  const [tiktokJobs, setTikTokJobs] = useState<TikTokJobRecord[]>([]);
+  const [activeTikTokJobId, setActiveTikTokJobId] = useState<string | null>(null);
 
   const [filterSubscriberMin, setFilterSubscriberMin] = useState<number>(3000);
   const [filterSubscriberMax, setFilterSubscriberMax] = useState<number>(50000);
@@ -454,6 +538,20 @@ export default function App() {
     void refreshQuotaSummary();
     void refreshJobHistory();
   }, []);
+
+  useEffect(() => {
+    if (mode !== "tiktokDiscovery") return;
+    void refreshTikTokHealth();
+    void refreshTikTokJobs();
+  }, [mode]);
+
+  useEffect(() => {
+    if (!tiktokJobs.some((job) => job.status === "queued" || job.status === "running")) return;
+    const timer = window.setInterval(() => {
+      void refreshTikTokJobs();
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [tiktokJobs]);
 
   useEffect(() => {
     if (!jobData?.results?.length) {
@@ -656,8 +754,130 @@ export default function App() {
     }
   }
 
+  async function refreshTikTokHealth(): Promise<void> {
+    try {
+      const health = await fetchTikTokHealth();
+      setTikTokHealth(health);
+    } catch {
+      setTikTokHealth(null);
+    }
+  }
+
+  async function refreshTikTokJobs(): Promise<void> {
+    try {
+      const jobs = await fetchTikTokJobs();
+      setTikTokJobs(jobs);
+      setActiveTikTokJobId((current) => current || jobs[0]?.id || null);
+    } catch {
+      setTikTokJobs([]);
+    }
+  }
+
+  async function waitForTikTokJob(jobId: string, action: TikTokJobRecord["kind"]): Promise<void> {
+    const maxAttempts = action === "visual-analyze" ? 220 : 100;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 900 : 1800));
+      const latest = await fetchTikTokJob(jobId);
+      setActiveTikTokJobId(latest.id);
+      setTikTokJobs((current) => [latest, ...current.filter((item) => item.id !== latest.id)]);
+      if (latest.status === "succeeded" || latest.status === "failed") {
+        const count = getTikTokAccounts(latest).length;
+        setMessage(
+          latest.status === "succeeded"
+            ? `${getTikTokActionLabel(action)}已完成：${jobId}，返回 ${count} 个账号。`
+            : `${getTikTokActionLabel(action)}失败：${jobId}`
+        );
+        return;
+      }
+    }
+    setMessage(`${getTikTokActionLabel(action)}仍在运行：${jobId}，可以点“刷新任务”查看最新状态。`);
+  }
+
+  function setTikTokFormField<Key extends keyof typeof tiktokForm>(key: Key, value: (typeof tiktokForm)[Key]) {
+    setTikTokForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function splitTikTokHandles(): string[] {
+    return tiktokForm.handles
+      .split(/[\n,\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function handlesFromActiveTikTokAccounts(): string[] {
+    return activeTikTokAccounts
+      .map((account) => getTikTokHandle(account))
+      .map((handle) => handle.replace(/^@/, ""))
+      .filter((handle) => handle && handle !== "-");
+  }
+
+  async function submitTikTokTask(action: "search" | "profile-enrich" | "visual-analyze" | "score") {
+    setLoading(`tiktok-${action}`);
+    setError(null);
+    setMessage(null);
+
+    try {
+      let handles = splitTikTokHandles();
+      if ((action === "profile-enrich" || action === "visual-analyze") && !handles.length) {
+        handles = handlesFromActiveTikTokAccounts();
+        if (handles.length) {
+          setTikTokForm((current) => ({
+            ...current,
+            handles: current.handles.trim() ? current.handles : handles.join("\n")
+          }));
+        }
+      }
+      if ((action === "profile-enrich" || action === "visual-analyze") && !handles.length) {
+        setError("请先搜索出候选账号，或手动输入至少一个 TikTok 账号 Handle / 主页链接。");
+        return;
+      }
+      if (action === "score" && !tiktokForm.scoreInput.trim()) {
+        setError("请先填写视觉分析产出的 analysis-result.json 路径。");
+        return;
+      }
+
+      const job = await createTikTokTask(action, {
+        keyword: tiktokForm.keyword,
+        region: tiktokForm.region,
+        handles,
+        limit: tiktokForm.limit,
+        videos: tiktokForm.videos,
+        frames: tiktokForm.frames,
+        input: tiktokForm.scoreInput
+      });
+      setActiveTikTokJobId(job.id);
+      setTikTokJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+      setMessage(
+        (action === "profile-enrich" || action === "visual-analyze") && handles.length
+          ? `${getTikTokActionLabel(action)}已提交：${job.id}，已使用 ${handles.length} 个账号，正在等待结果...`
+          : `${getTikTokActionLabel(action)}已提交：${job.id}，正在等待结果...`
+      );
+      await waitForTikTokJob(job.id, action);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "TikTok 任务提交失败。");
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  async function selectTikTokJob(jobId: string) {
+    try {
+      const job = await fetchTikTokJob(jobId);
+      setActiveTikTokJobId(job.id);
+      setTikTokJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "无法读取 TikTok 任务。");
+    }
+  }
+
   const currentStage = jobData ? stageLabelMap[jobData.job.stage] ?? jobData.job.stage : "未开始";
   const currentKeyword = jobData?.job.keyword ?? "未运行任务";
+  const activeTikTokJob = tiktokJobs.find((job) => job.id === activeTikTokJobId) ?? tiktokJobs[0] ?? null;
+  const activeTikTokAccounts = getTikTokAccounts(activeTikTokJob);
+  const activeTikTokOutputPath = getTikTokOutputPath(activeTikTokJob);
+  const tiktokScriptsReady = tiktokHealth ? Object.values(tiktokHealth.scripts).every(Boolean) : false;
+  const tiktokSearchReady = Boolean(tiktokHealth?.env.TIKHUB_KEY);
+  const tiktokVisionReady = Boolean(tiktokHealth?.env.TIKHUB_KEY && tiktokHealth.env.FOXCODE_API_KEY);
   const channelVideos = parseAnalysisVideos(channelAnalysis?.result?.videos_json);
   const analysisResult = channelAnalysis?.result ?? null;
   const overallMetrics = parseAnalysisMetricGroup(analysisResult?.overall_metrics_json);
@@ -669,6 +889,259 @@ export default function App() {
     analysisVideoType === "overall"
       ? channelVideos
       : channelVideos.filter((video) => video.video_type === analysisVideoType);
+
+  if (mode === "tiktokDiscovery") {
+    return (
+      <div className="dashboard-shell">
+        <aside className="dashboard-sidebar">
+          <div className="sidebar-brand">
+            <div className="sidebar-brand__logo">✦</div>
+            <div>
+              <div className="sidebar-brand__title">Discovery Engine</div>
+              <div className="sidebar-brand__meta">TikTok Discovery</div>
+            </div>
+          </div>
+
+          <button type="button" className="sidebar-primary-button" onClick={() => void submitTikTokTask("search")}>
+            ＋ 新建 TikTok 搜索
+          </button>
+
+          <nav className="sidebar-nav">
+            <button type="button" className="sidebar-link" onClick={() => setMode("workspace")}>YouTube 发现</button>
+            <button type="button" className="sidebar-link" onClick={() => setMode("channelAnalysis")}>博主分析</button>
+            <button type="button" className="sidebar-link sidebar-link--active">TikTok Discovery</button>
+          </nav>
+
+          <div className="quota-panel">
+            <div className="quota-panel__label">TikTok Runtime</div>
+            <div className="quota-panel__value">{tiktokScriptsReady ? "Ready" : "Check"}</div>
+            <div className="quota-panel__meta">
+              <span>Search {tiktokSearchReady ? "OK" : "Missing key"}</span>
+              <span>Vision {tiktokVisionReady ? "OK" : "Missing key"}</span>
+            </div>
+            <div className="quota-panel__date">{tiktokHealth?.script_root ?? "读取中..."}</div>
+          </div>
+
+          {tiktokJobs.length > 0 && (
+            <div className="sidebar-history">
+              <div className="sidebar-history__label">TikTok 任务</div>
+              <div className="sidebar-history__list">
+                {tiktokJobs.map((job) => (
+                  <button
+                    key={job.id}
+                    type="button"
+                    className={`sidebar-history__item${activeTikTokJob?.id === job.id ? " sidebar-history__item--active" : ""}`}
+                    onClick={() => void selectTikTokJob(job.id)}
+                  >
+                    <span className="sidebar-history__keyword">{job.kind}</span>
+                    <span className="sidebar-history__meta">{tiktokStatusLabels[job.status]} · {job.id}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+
+        <div className="dashboard-main">
+          <header className="top-bar">
+            <button type="button" className="dashboard-action dashboard-action--primary top-bar__home-button" onClick={() => setMode("home")}>
+              首页
+            </button>
+            <div className="top-bar__actions">
+              <button type="button" className="dashboard-action" onClick={() => void refreshTikTokHealth()}>刷新环境</button>
+              <button type="button" className="dashboard-action" onClick={() => void refreshTikTokJobs()}>刷新任务</button>
+            </div>
+          </header>
+
+          <main className="dashboard-content">
+            <section className="hero-layout">
+              <div className="hero-copy-card">
+                <div className="eyebrow-badge">
+                  <span className="eyebrow-dot" />
+                  Cross-platform Discovery
+                </div>
+                <h1>TikTok高潜账号挖掘.</h1>
+                <p>按关键词和地区场景发现 TikTok 候选账号，再分阶段做主页增强、视觉抽帧分析和素人/专业博主双标准评分。</p>
+              </div>
+
+              <div className="hero-search-panel">
+                <div className="hero-search-panel__glow" />
+                <div className="hero-search-panel__content">
+                  <div className="hero-search-row">
+                    <input
+                      value={tiktokForm.keyword}
+                      onChange={(event) => setTikTokFormField("keyword", event.target.value)}
+                      placeholder="输入关键词，例如 roblox / cat / fitness..."
+                    />
+                    <button type="button" onClick={() => void submitTikTokTask("search")} disabled={loading === "tiktok-search"}>
+                      {loading === "tiktok-search" ? "搜索中..." : "搜索候选"}
+                    </button>
+                  </div>
+                  <div className="hero-config-grid">
+                    <label>
+                      <span>搜索地区场景</span>
+                      <input value={tiktokForm.region} onChange={(event) => setTikTokFormField("region", event.target.value.toUpperCase())} />
+                    </label>
+                    <label>
+                      <span>输出账号数</span>
+                      <input type="number" value={tiktokForm.limit} onChange={(event) => setTikTokFormField("limit", Number(event.target.value) || 10)} />
+                    </label>
+                    <label>
+                      <span>每账号视频数</span>
+                      <input type="number" value={tiktokForm.videos} onChange={(event) => setTikTokFormField("videos", Number(event.target.value) || 2)} />
+                    </label>
+                    <label>
+                      <span>每视频抽帧数</span>
+                      <input type="number" value={tiktokForm.frames} onChange={(event) => setTikTokFormField("frames", Number(event.target.value) || 3)} />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {message ? <div className="success-banner">{message}</div> : null}
+            {error ? <div className="error-banner">{error}</div> : null}
+
+            <section className="stat-grid">
+              <div className="stat-panel">
+                <div className="stat-label">脚本状态</div>
+                <div className="stat-value">{tiktokScriptsReady ? "Ready" : "Missing"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">搜索源</div>
+                <div className="stat-value stat-value--small">{tiktokSearchReady ? "TikHub" : "等待 TikHub Key"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">视觉分析</div>
+                <div className="stat-value">{tiktokVisionReady ? "Ready" : "Missing"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">当前任务</div>
+                <div className="stat-value stat-value--truncate">{activeTikTokJob ? `${activeTikTokJob.kind} · ${tiktokStatusLabels[activeTikTokJob.status]}` : "未运行"}</div>
+              </div>
+              <div className="stat-panel">
+                <div className="stat-label">结果预览</div>
+                <div className="stat-value">{activeTikTokAccounts.length}</div>
+              </div>
+            </section>
+
+            <section className="workspace-grid">
+              <section className="workspace-panel workspace-panel--table">
+                <div className="workspace-panel__header">
+                  <div>
+                    <h2>TikTok 任务输入</h2>
+                    <p>先搜索候选账号；有账号后再做主页增强和视觉分析；评分任务读取视觉分析产物，不消耗外部数据源。</p>
+                  </div>
+                </div>
+
+                <div className="tiktok-form-stack">
+                  <label>
+                    <span>TikTok 账号 Handle / 主页链接</span>
+                    <textarea
+                      value={tiktokForm.handles}
+                      onChange={(event) => setTikTokFormField("handles", event.target.value)}
+                      placeholder={"only1_floren\nbepo0004\nhttps://www.tiktok.com/@example"}
+                      rows={7}
+                    />
+                  </label>
+                  <label>
+                    <span>评分输入 JSON 路径</span>
+                    <input
+                      value={tiktokForm.scoreInput}
+                      onChange={(event) => setTikTokFormField("scoreInput", event.target.value)}
+                      placeholder="D:\\cat\\outputs\\tiktok_handle_visual_analysis\\...\\analysis-result.json"
+                    />
+                  </label>
+                  <div className="tiktok-action-grid">
+                    <button type="button" className="dashboard-action dashboard-action--primary" onClick={() => void submitTikTokTask("search")} disabled={loading === "tiktok-search"}>
+                      搜索候选
+                    </button>
+                    <button type="button" className="dashboard-action" onClick={() => void submitTikTokTask("profile-enrich")} disabled={loading === "tiktok-profile-enrich"}>
+                      主页增强
+                    </button>
+                    <button type="button" className="dashboard-action" onClick={() => void submitTikTokTask("visual-analyze")} disabled={loading === "tiktok-visual-analyze"}>
+                      视觉分析
+                    </button>
+                    <button type="button" className="dashboard-action" onClick={() => void submitTikTokTask("score")} disabled={loading === "tiktok-score"}>
+                      双标准评分
+                    </button>
+                  </div>
+                </div>
+
+                <div className="results-table-wrap tiktok-result-wrap">
+                  <table className="results-table">
+                    <thead>
+                      <tr>
+                        <th>账号</th>
+                        <th>地区</th>
+                        <th className="numeric">粉丝</th>
+                        <th className="numeric">评分/信号</th>
+                        <th>类型</th>
+                        <th>主页</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeTikTokAccounts.map((account, index) => {
+                        const profileUrl = getTikTokProfileUrl(account);
+                        return (
+                          <tr key={`${getTikTokHandle(account)}-${index}`}>
+                            <td>{getTikTokHandle(account)}</td>
+                            <td>{account.country || account.region || "-"}</td>
+                            <td className="numeric">{formatCompactNumber(account.followers ?? account.followerCount ?? account.stats?.followerCount)}</td>
+                            <td className="numeric metric-positive">{getTikTokScore(account)}</td>
+                            <td>{getTikTokTypeLabel(account, activeTikTokJob?.kind)}</td>
+                            <td>{profileUrl ? <a href={profileUrl} target="_blank" rel="noreferrer">打开</a> : "-"}</td>
+                          </tr>
+                        );
+                      })}
+                      {!activeTikTokAccounts.length ? (
+                        <tr>
+                          <td colSpan={6} className="centered">暂无可预览账号。运行任务后这里会展示结构化结果。</td>
+                        </tr>
+                      ) : null}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <aside className="workspace-panel workspace-panel--detail">
+                {activeTikTokJob ? (
+                  <div className="detail-body">
+                    <section className="detail-section">
+                      <h4>任务状态</h4>
+                      <div className="detail-list">
+                        <div className="detail-list__item"><span>任务 ID</span><strong>{activeTikTokJob.id}</strong></div>
+                        <div className="detail-list__item"><span>任务类型</span><strong>{activeTikTokJob.kind}</strong></div>
+                        <div className="detail-list__item"><span>状态</span><strong>{tiktokStatusLabels[activeTikTokJob.status]}</strong></div>
+                        <div className="detail-list__item"><span>返回码</span><strong>{activeTikTokJob.returncode ?? "-"}</strong></div>
+                      </div>
+                    </section>
+                    <section className="detail-section">
+                      <h4>输出文件</h4>
+                      <p className="detail-note">{activeTikTokOutputPath || "任务完成后显示 outputPath。"}</p>
+                    </section>
+                    <section className="detail-section">
+                      <h4>stderr</h4>
+                      <pre className="tiktok-log">{activeTikTokJob.stderr || "无错误输出。"}</pre>
+                    </section>
+                    <section className="detail-section">
+                      <h4>stdout</h4>
+                      <pre className="tiktok-log">{activeTikTokJob.stdout || "暂无输出。"}</pre>
+                    </section>
+                  </div>
+                ) : (
+                  <div className="detail-empty">
+                    <h3>等待 TikTok 任务</h3>
+                    <p>先输入关键词发起搜索，或粘贴已知账号做主页增强/视觉分析。</p>
+                  </div>
+                )}
+              </aside>
+            </section>
+          </main>
+        </div>
+      </div>
+    );
+  }
 
   if (mode === "channelAnalysis") {
     const result = analysisResult;
@@ -691,6 +1164,7 @@ export default function App() {
           <nav className="sidebar-nav">
             <button type="button" className="sidebar-link" onClick={() => setMode("workspace")}>发现中心</button>
             <button type="button" className="sidebar-link sidebar-link--active">博主分析</button>
+            <button type="button" className="sidebar-link" onClick={() => setMode("tiktokDiscovery")}>TikTok Discovery</button>
           </nav>
 
           <div className="quota-panel">
@@ -711,9 +1185,10 @@ export default function App() {
             <button type="button" className="dashboard-action dashboard-action--primary top-bar__home-button" onClick={() => setMode("home")}>
               首页
             </button>
-            <div className="top-bar__actions">
-              <button type="button" className="dashboard-action" onClick={() => setMode("workspace")}>关键词挖掘</button>
-            </div>
+          <div className="top-bar__actions">
+            <button type="button" className="dashboard-action" onClick={() => setMode("workspace")}>关键词挖掘</button>
+            <button type="button" className="dashboard-action" onClick={() => setMode("tiktokDiscovery")}>TikTok Discovery</button>
+          </div>
           </header>
 
           <main className="dashboard-content">
@@ -987,6 +1462,9 @@ export default function App() {
               <button type="button" className="landing-return__button" onClick={() => setMode("channelAnalysis")}>
                 分析单个博主频道
               </button>
+              <button type="button" className="landing-return__button" onClick={() => setMode("tiktokDiscovery")}>
+                TikTok 高潜账号
+              </button>
             </div>
             {jobData ? (
               <div className="landing-return">
@@ -1045,6 +1523,7 @@ export default function App() {
         <nav className="sidebar-nav">
           <button type="button" className="sidebar-link sidebar-link--active">发现中心</button>
           <button type="button" className="sidebar-link" onClick={() => setMode("channelAnalysis")}>博主分析</button>
+          <button type="button" className="sidebar-link" onClick={() => setMode("tiktokDiscovery")}>TikTok Discovery</button>
         </nav>
 
         {jobHistory.length > 0 && (

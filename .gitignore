@@ -18,6 +18,8 @@ backend/data/*.sqlite-*
 backend/data/exports/*
 !backend/data/.gitkeep
 !backend/data/exports/.gitkeep
+scripts/tiktok/outputs/
+scripts/tiktok/tiktok_frame_cache/
 
 # Cloudflare / local tool state
 .wrangler/

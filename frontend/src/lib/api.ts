@@ -4,7 +4,9 @@ import type {
   CreateJobInput,
   JobDetailResponse,
   JobRecord,
-  QuotaSummary
+  QuotaSummary,
+  TikTokHealth,
+  TikTokJobRecord
 } from "../types";
 
 function resolveApiBase(): string {
@@ -159,4 +161,29 @@ export async function runBatchChannelAnalysis(
     onProgress(i + 1, channelIds.length, detail);
   }
   return results;
+}
+
+export async function fetchTikTokHealth(): Promise<TikTokHealth> {
+  return request<TikTokHealth>("/api/tiktok/health");
+}
+
+export async function fetchTikTokJobs(): Promise<TikTokJobRecord[]> {
+  const data = await request<{ ok: boolean; jobs: TikTokJobRecord[] }>("/api/tiktok/jobs");
+  return data.jobs;
+}
+
+export async function fetchTikTokJob(jobId: string): Promise<TikTokJobRecord> {
+  const data = await request<{ ok: boolean; job: TikTokJobRecord }>(`/api/tiktok/jobs/${jobId}`);
+  return data.job;
+}
+
+export async function createTikTokTask(
+  action: "search" | "profile-enrich" | "visual-analyze" | "score",
+  input: Record<string, unknown>
+): Promise<TikTokJobRecord> {
+  const data = await request<{ ok: boolean; job: TikTokJobRecord }>(`/api/tiktok/${action}`, {
+    method: "POST",
+    body: JSON.stringify(input)
+  });
+  return data.job;
 }

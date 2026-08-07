@@ -21,6 +21,12 @@ export const envSchema = z.object({
   DEFAULT_SUB_MAX: z.coerce.number().int().nonnegative().default(50000),
   DEFAULT_MAX_CANDIDATES: z.coerce.number().int().positive().default(200),
   DEFAULT_LOOKBACK_DAYS: z.coerce.number().int().positive().default(30),
+  TIKTOK_SCRIPT_ROOT: z.string().optional(),
+  TIKHUB_KEY: z.string().optional(),
+  FOXCODE_API_KEY: z.string().optional(),
+  FOXCODE_BASE_URL: z.string().url().default("https://code.newcli.com/codex/v1"),
+  FOXCODE_MODEL: z.string().default("gpt-5.5"),
+  OPENAI_API_KEY: z.string().optional(),
   PLAYWRIGHT_HEADLESS: z
     .enum(["true", "false"])
     .default("false")
